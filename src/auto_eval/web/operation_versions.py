@@ -21,8 +21,8 @@ from ..paths import PROJECT_ROOT, RUNS_DIR
 
 BUNDLE_ROOT = PROJECT_ROOT / "config" / "operation_versions"
 DEFAULTS_PATH = RUNS_DIR / "settings" / "operation_versions.json"
-DEFAULT_KEYFRAME_VERSION = operation_keyframes.KEYFRAME_ALGORITHM_VERSION
-LEGACY_KEYFRAME_VERSION = media.KEYFRAME_ALGORITHM_VERSION
+DEFAULT_KEYFRAME_VERSION = "keyframe-v1.1"
+LEGACY_KEYFRAME_VERSION = "keyframe-v1.0"
 DEFAULT_STANDARD_VERSION = "operation-v1.0"
 KeyframeConfig = media.KeyframeConfig | operation_keyframes.KeyframeConfig
 
@@ -38,6 +38,8 @@ class VersionManifest(BaseModel):
     policy_hash: str | None = None
     engine: str | None = None
     params_hash: str | None = None
+    aliases: list[str] | None = None
+    artifact_version: str | None = None
 
 
 class OperationVersionDefaults(BaseModel):
@@ -50,6 +52,7 @@ class OperationVersionDefaults(BaseModel):
 @dataclass(frozen=True)
 class KeyframeVersion:
     id: str
+    artifact_version: str
     extract: Callable[..., list[Path]]
     params: KeyframeConfig
 
@@ -60,40 +63,62 @@ class KeyframeVersion:
         self, video: Path, directory: Path, config: KeyframeConfig | None = None,
     ) -> list[Path]:
         return self.extract(video, directory, config=config if config is not None else self.params,
-                            algorithm_version=self.id)
+                            algorithm_version=self.artifact_version)
 
 
 # 只允许经代码审查的入口，不从 YAML/Web 导入任意 Python 模块。
 KEYFRAME_ENGINES = {
-    DEFAULT_KEYFRAME_VERSION: (operation_keyframes.extract_scene_keyframes, operation_keyframes.KeyframeConfig),
-    LEGACY_KEYFRAME_VERSION: (media.extract_scene_keyframes, media.KeyframeConfig),
+    operation_keyframes.KEYFRAME_ALGORITHM_VERSION: (
+        operation_keyframes.extract_scene_keyframes, operation_keyframes.KeyframeConfig,
+    ),
+    media.KEYFRAME_ALGORITHM_VERSION: (media.extract_scene_keyframes, media.KeyframeConfig),
 }
 
 
 @lru_cache(maxsize=2)
 def _manifests(kind: str) -> dict[str, tuple[VersionManifest, Path]]:
     entries = {}
+    identifiers: set[str] = set()
     for path in sorted((BUNDLE_ROOT / kind).glob("*/manifest.yaml")):
         manifest = VersionManifest.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
-        if manifest.id in entries:
-            raise ValueError(f"重复的任务类版本 ID：{manifest.id}")
+        for identifier in (manifest.id, *(manifest.aliases or [])):
+            if not identifier.strip() or identifier in identifiers:
+                raise ValueError(f"空白或重复的任务类版本 ID：{identifier}")
+            identifiers.add(identifier)
         entries[manifest.id] = (manifest, path.parent)
     for manifest, _ in entries.values():
         if manifest.previous is not None and manifest.previous not in entries:
             raise ValueError(f"{manifest.id} 的上一版本不存在：{manifest.previous}")
         if kind == "keyframes" and (manifest.engine not in KEYFRAME_ENGINES or not manifest.params_hash):
             raise ValueError(f"{manifest.id} 缺少受信抽帧入口或参数校验值")
+        if manifest.artifact_version is not None and manifest.artifact_version not in (
+            manifest.id, *(manifest.aliases or []),
+        ):
+            raise ValueError(f"{manifest.id} 的抽帧产物版本必须是其正式 ID 或兼容 ID")
     return entries
 
 
+def canonical_keyframe_version(version: str | None) -> str | None:
+    """将已登记的历史 ID 归一化；未知值和缺失值保持原样。"""
+    if not isinstance(version, str):
+        return version
+    entries = _manifests("keyframes")
+    if version not in entries:
+        for identifier, (manifest, _) in entries.items():
+            if version in (manifest.aliases or []):
+                return identifier
+    return version
+
+
 def get_keyframe_version(version: str = DEFAULT_KEYFRAME_VERSION) -> KeyframeVersion:
-    if not isinstance(version, str) or not is_registered_keyframe_version(version):
+    canonical = canonical_keyframe_version(version)
+    if not isinstance(canonical, str) or canonical not in _manifests("keyframes"):
         raise ValueError(f"未知抽帧版本：{version}")
-    return _keyframe_version(version)
+    return _keyframe_version(canonical)
 
 
 def is_registered_keyframe_version(version: str | None) -> bool:
-    return version in _manifests("keyframes")
+    return isinstance(version, str) and canonical_keyframe_version(version) in _manifests("keyframes")
 
 
 @lru_cache(maxsize=32)
@@ -106,7 +131,7 @@ def _keyframe_version(version: str) -> KeyframeVersion:
         raise ValueError(f"抽帧版本 {version} 必须保存全部且仅保存可配置参数")
     if _content_digest(params) != manifest.params_hash:
         raise ValueError(f"抽帧版本 {version} 的参数校验失败")
-    return KeyframeVersion(version, extract, config_type(**params))
+    return KeyframeVersion(version, manifest.artifact_version or version, extract, config_type(**params))
 
 
 def _content_digest(value: dict) -> str:
@@ -138,7 +163,8 @@ def standard_snapshot(version: str) -> dict:
 def current_version_defaults() -> OperationVersionDefaults:
     if not DEFAULTS_PATH.exists():
         return OperationVersionDefaults()
-    return OperationVersionDefaults.model_validate_json(DEFAULTS_PATH.read_text(encoding="utf-8"))
+    defaults = OperationVersionDefaults.model_validate_json(DEFAULTS_PATH.read_text(encoding="utf-8"))
+    return defaults.model_copy(update={"keyframe_version": canonical_keyframe_version(defaults.keyframe_version)})
 
 
 def pin_operation_versions(options: dict) -> dict:
@@ -162,9 +188,10 @@ def pin_operation_versions(options: dict) -> dict:
     return pinned
 
 
-def save_version_defaults(defaults: OperationVersionDefaults) -> None:
-    get_keyframe_version(defaults.keyframe_version)
+def save_version_defaults(defaults: OperationVersionDefaults) -> OperationVersionDefaults:
+    version = get_keyframe_version(defaults.keyframe_version)
     standard_snapshot(defaults.standard_version)
+    defaults = defaults.model_copy(update={"keyframe_version": version.id})
     DEFAULTS_PATH.parent.mkdir(parents=True, exist_ok=True)
     name = None
     try:
@@ -175,6 +202,7 @@ def save_version_defaults(defaults: OperationVersionDefaults) -> None:
     finally:
         if name:
             Path(name).unlink(missing_ok=True)
+    return defaults
 
 
 def list_versions() -> dict:

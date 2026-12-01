@@ -28,6 +28,9 @@ def run_actions_script(assertions: str) -> None:
     const taskId = ref('source'), running = ref(false), versionBusy = ref(false);
     const versionMode = ref('evaluate_only'), versionScope = ref('all'), versionName = ref('');
     const forkKeyframeVersion = ref('hybrid-state-v3.2.0'), forkStandardVersion = ref('operation-v1.0');
+    const operationVersions = ref({keyframes:[
+      {id:'keyframe-v1.1', name:'v1.1', aliases:['hybrid-state-v4.13']},
+    ], standards:[]});
     const selectedProviderId = ref(''), selectedProviderModel = ref('');
     const concurrency = ref(35), evalTimeout = ref(300), loadedTaskOptions = ref({});
     const items = ref([{id:'a'}, {id:'b'}, {id:'c'}, {id:'d',dataset_status:'excluded'}]);
@@ -46,6 +49,16 @@ def run_actions_script(assertions: str) -> None:
     const providerApiErrorText = () => 'failure';
     """ + modes + counters + unfinished + version_options + functions + selection + "\n(async () => {\n" + assertions + "\n})().catch(error => {console.error(error);process.exit(1);});"
     subprocess.run([node, "-e", script], check=True, capture_output=True, text=True)
+
+
+def test_history_resolves_legacy_keyframe_labels_and_deduplicates_aliases():
+    run_actions_script("""
+    assert.equal(historyKeyframeVersionLabel({keyframe_version:'hybrid-state-v4.13'}), 'v1.1');
+    assert.equal(historyKeyframeVersionLabel({
+      execution_mode:'evaluate_only', keyframe_versions:['hybrid-state-v4.13', 'keyframe-v1.1'],
+    }), '复用 · v1.1');
+    assert.equal(historyKeyframeVersionLabel({}), '未记录');
+    """)
 
 
 def test_select_failed_includes_missing_and_cancelled_but_not_nok_or_excluded():

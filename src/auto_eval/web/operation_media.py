@@ -36,7 +36,12 @@ from ..paths import PROJECT_ROOT, RUNS_DIR
 from ..query_images import attachment_image_fields, attachment_image_urls
 from ..operation_conversation import OPERATION_ROUND_FRAME_VERSION, operation_query_images
 from .remote_video import is_remote_video_url, local_video_input
-from .operation_versions import KeyframeConfig as OperationFrameConfig, KeyframeVersion, get_keyframe_version
+from .operation_versions import (
+    DEFAULT_KEYFRAME_VERSION,
+    KeyframeConfig as OperationFrameConfig,
+    KeyframeVersion,
+    get_keyframe_version,
+)
 from .video_pipeline import extract_import_frames, import_video_input, run_video_worker
 
 
@@ -373,7 +378,7 @@ def _operation_timing(
     config = algorithm.config(**supplied)
 
     cache_payload = {
-        "algorithm_version": algorithm.id,
+        "algorithm_version": algorithm.artifact_version,
         "task_start_time": config.task_start_time,
         "task_end_time": config.task_end_time,
         "config": asdict(config),
@@ -447,7 +452,7 @@ def _conversation_extractor(
             window_params = asdict(window_config)
             window_configs.append(window_params)
             fingerprint = json.dumps([item.get("_remote_video_identity") or str(video.resolve()),
-                stat.st_size, stat.st_mtime_ns, algorithm.id,
+                stat.st_size, stat.st_mtime_ns, algorithm.artifact_version,
                 start, end, window_params, OPERATION_ROUND_FRAME_VERSION],
                 sort_keys=True, separators=(",", ":"))
             digest = hashlib.sha256(fingerprint.encode()).hexdigest()
@@ -482,7 +487,7 @@ def _conversation_extractor(
             paths.append(target)
             records.append({**record, "index": len(paths), "time": timestamp, "turn_index": turn_index})
         (out_dir / "keyframes.json").write_text(json.dumps({
-            "algorithm_version": algorithm.id,
+            "algorithm_version": algorithm.artifact_version,
             "video": str(video), "selected_count": len(records),
             "turn_windows": [[t["task_start_time"], t["task_end_time"]] for t in turns],
             "window_configs": window_configs,
@@ -639,7 +644,7 @@ async def prepare_cached_operation_item(
     runs_dir: Path = RUNS_DIR,
     probe_fn: Callable = probe_duration,
     extract_fn: Callable | None = None,
-    keyframe_version: str = KEYFRAME_ALGORITHM_VERSION,
+    keyframe_version: str = DEFAULT_KEYFRAME_VERSION,
 ) -> dict:
     """兼容旧准备接口：按视频内容状态复用缓存。"""
     algorithm = get_keyframe_version(keyframe_version)
@@ -698,7 +703,7 @@ def prepare_session_operation_item(
     runs_dir: Path = RUNS_DIR,
     probe_fn: Callable = probe_duration,
     extract_fn: Callable | None = None,
-    keyframe_version: str = KEYFRAME_ALGORITHM_VERSION,
+    keyframe_version: str = DEFAULT_KEYFRAME_VERSION,
     rebuild_dir: Path | None = None,
 ) -> dict:
     """按 Web 历史会话名和题目序号准备关键帧。"""

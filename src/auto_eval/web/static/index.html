@@ -1644,6 +1644,7 @@
         <strong>{{ version.name }}</strong>
         <span v-if="version.id===operationVersions.defaults.keyframe_version" class="knowledge-draft-badge">默认</span>
         <p class="hint">{{ version.id }} · {{ version.previous ? '相较 '+version.previous : '历史基线' }}</p>
+        <p v-if="version.aliases?.length" class="hint">兼容的旧 ID：{{ version.aliases.join('、') }}</p>
         <p class="hint">更新日期：<time :datetime="version.updated_at">{{ version.updated_at }}</time></p>
         <ul><li v-for="change in version.changes" :key="change">{{ change }}</li></ul>
       </article>

@@ -1,4 +1,5 @@
 from dataclasses import asdict
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -62,7 +63,10 @@ def test_web_catalog_has_both_real_extractors_and_structured_standard():
         DEFAULT_STANDARD_VERSION: "2026-11-25",
     }
     assert {entry["id"]: entry["name"] for entry in catalog["keyframes"]} == {
-        DEFAULT_KEYFRAME_VERSION: "v4.13", LEGACY_KEYFRAME_VERSION: "v3.2.0",
+        "keyframe-v1.1": "v1.1", "keyframe-v1.0": "v1.0",
+    }
+    assert {entry["id"]: entry["aliases"] for entry in catalog["keyframes"]} == {
+        "keyframe-v1.1": ["hybrid-state-v4.13"], "keyframe-v1.0": ["hybrid-state-v3.2.0"],
     }
     assert catalog["standards"][0]["name"] == "v1.0"
     assert get_keyframe_version(LEGACY_KEYFRAME_VERSION).extract.__module__ == "auto_eval.media"
@@ -90,6 +94,30 @@ def test_defaults_are_persisted_and_dont_change_existing_task_options():
     assert pin_operation_versions({"keyframe_version": DEFAULT_KEYFRAME_VERSION})["keyframe_version"] == DEFAULT_KEYFRAME_VERSION
     assert client.put("/api/operation/versions/defaults", json={**payload, "standard_version": "missing"}).status_code == 422
     assert client.get("/api/operation/versions").json()["defaults"] == payload
+
+
+@pytest.mark.parametrize("historical,canonical", [
+    ("hybrid-state-v3.2.0", "keyframe-v1.0"),
+    ("hybrid-state-v4.13", "keyframe-v1.1"),
+])
+def test_saved_legacy_default_and_legacy_requests_are_normalized(historical, canonical):
+    path = operation_versions.DEFAULTS_PATH
+    path.parent.mkdir(parents=True)
+    payload = {"keyframe_version": historical, "standard_version": DEFAULT_STANDARD_VERSION}
+    original = json.dumps(payload)
+    path.write_text(original)
+
+    client = TestClient(server.app)
+    expected = {**payload, "keyframe_version": canonical}
+    assert client.get("/api/operation/versions").json()["defaults"] == expected
+    assert path.read_text() == original
+    assert pin_operation_versions({})["keyframe_version"] == canonical
+    assert pin_operation_versions({"keyframe_version": historical})["keyframe_version"] == canonical
+    assert get_keyframe_version(historical) is get_keyframe_version(canonical)
+
+    response = client.put("/api/operation/versions/defaults", json=payload)
+    assert response.status_code == 200
+    assert response.json()["defaults"] == json.loads(path.read_text()) == expected
 
 
 def test_stage_modes_pin_only_versions_they_use():
@@ -131,6 +159,47 @@ async def test_algorithm_versions_use_separate_caches(tmp_path):
     assert frame_algorithm_version(legacy, tmp_path / "runs") is None
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("historical,canonical,config_type", [
+    ("hybrid-state-v3.2.0", "keyframe-v1.0", media.KeyframeConfig),
+    ("hybrid-state-v4.13", "keyframe-v1.1", operation_keyframes.KeyframeConfig),
+])
+async def test_preupgrade_cache_is_reused_without_rewriting_artifacts(tmp_path, historical, canonical, config_type):
+    video = tmp_path / "source.mp4"
+    video.touch()
+    runs = tmp_path / "runs"
+    config = config_type(task_start_time=0.0, task_end_time=2.0)
+    old_key = json.dumps({
+        "algorithm_version": historical,
+        "task_start_time": config.task_start_time,
+        "task_end_time": config.task_end_time,
+        "config": asdict(config),
+    }, sort_keys=True, separators=(",", ":"))
+    stat = video.stat()
+    digest = hashlib.sha256(f"{video}:{stat.st_size}:{stat.st_mtime_ns}:{old_key}".encode()).hexdigest()[:20]
+    directory = runs / "videos" / "imported" / f"{digest}_frames"
+    directory.mkdir(parents=True)
+    frame = directory / "kf_001.jpg"
+    frame.write_bytes(b"existing frame")
+    marker = json.dumps({"cache_key": old_key, "frame_count": 1})
+    metadata = json.dumps({"algorithm_version": historical, "selected": [{"index": 1, "time": 1.0}]})
+    (directory / ".complete").write_text(marker)
+    (directory / "keyframes.json").write_text(metadata)
+
+    def unexpected_extraction(*args, **kwargs):
+        pytest.fail("版本改名不应触发重新抽帧")
+
+    prepared = await prepare_cached_operation_item(
+        {"query": "q", "video_path": str(video), "task_start_time": 0, "task_end_time": 2},
+        base_dir=tmp_path, runs_dir=runs, keyframe_version=canonical,
+        probe_fn=lambda _: 3, extract_fn=unexpected_extraction,
+    )
+    assert prepared["frames"] == [str(frame)]
+    assert frame_algorithm_version(prepared, runs) == canonical
+    assert (directory / ".complete").read_text() == marker
+    assert (directory / "keyframes.json").read_text() == metadata
+
+
 def test_previous_and_current_cache_encode_actual_default_config():
     current = get_keyframe_version(DEFAULT_KEYFRAME_VERSION)
     legacy = get_keyframe_version(LEGACY_KEYFRAME_VERSION)
@@ -143,7 +212,7 @@ def test_previous_and_current_cache_encode_actual_default_config():
 
 @pytest.mark.parametrize("change,message", [("edit", "参数校验失败"), ("delete", "保存全部")])
 def test_released_params_cannot_silently_drift_or_fall_back_to_python_defaults(bundles, change, message):
-    path = bundles / "v4.13" / "params.yaml"
+    path = bundles / "v1.1" / "params.yaml"
     params = yaml.safe_load(path.read_text())
     if change == "edit":
         params["sample_fps"] = 2.0
@@ -159,11 +228,11 @@ async def test_new_params_only_version_reuses_engine_and_drives_cache_and_upload
     version = "tuned-test"
     folder = bundles / version
     folder.mkdir()
-    params = yaml.safe_load((bundles / "v4.13" / "params.yaml").read_text())
+    params = yaml.safe_load((bundles / "v1.1" / "params.yaml").read_text())
     params.update(sample_fps=1.5, max_frames=8)
     (folder / "params.yaml").write_text(yaml.safe_dump(params))
     (folder / "manifest.yaml").write_text(yaml.safe_dump({
-        "id": version, "name": "Tuned", "engine": DEFAULT_KEYFRAME_VERSION,
+        "id": version, "name": "Tuned", "engine": operation_keyframes.KEYFRAME_ALGORITHM_VERSION,
         "previous": DEFAULT_KEYFRAME_VERSION, "changes": ["lower sampling"],
         "updated_at": "2026-11-26",
         "params_hash": operation_versions._content_digest(params),
@@ -177,7 +246,7 @@ async def test_new_params_only_version_reuses_engine_and_drives_cache_and_upload
         frame.touch()
         return [frame]
 
-    monkeypatch.setitem(operation_versions.KEYFRAME_ENGINES, DEFAULT_KEYFRAME_VERSION,
+    monkeypatch.setitem(operation_versions.KEYFRAME_ENGINES, operation_keyframes.KEYFRAME_ALGORITHM_VERSION,
                         (extract, operation_keyframes.KeyframeConfig))
     runs = tmp_path / "runs"
     video = tmp_path / "source.mp4"

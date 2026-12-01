@@ -14,6 +14,7 @@ from ..config import AppConfig, DomainSkill, EnsembleConfig, ExpertKnowledgeBase
 from ..judges import prompts
 from ..paths import RUNS_DIR
 from ..operation_conversation import OPERATION_ROUND_FRAME_VERSION
+from .operation_versions import canonical_keyframe_version
 
 
 EXECUTION_MODES = {"full", "extract_only", "evaluate_only"}
@@ -83,7 +84,7 @@ def frame_algorithm_version(item: dict, runs_dir: Path = RUNS_DIR) -> str | None
         path = _safe_frame(str(frames[0]), runs_dir).parent / "keyframes.json"
         if not path.is_symlink() and path.stat().st_size <= 2 * 1024 * 1024:
             version = json.loads(path.read_text(encoding="utf-8")).get("algorithm_version")
-            return version if isinstance(version, str) and version else None
+            return canonical_keyframe_version(version) if isinstance(version, str) and version else None
     except (OSError, ValueError, AttributeError):
         pass
     return None

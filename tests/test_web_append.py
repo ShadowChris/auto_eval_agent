@@ -69,6 +69,7 @@ def _completed_task() -> Task:
 @pytest.mark.asyncio
 async def test_eval_append_reuses_task_and_only_runs_new_indices(monkeypatch):
     task = _completed_task()
+    task.options["keyframe_version"] = "hybrid-state-v4.13"
     TASKS[task.id] = task
     captured = {}
 
@@ -78,6 +79,7 @@ async def test_eval_append_reuses_task_and_only_runs_new_indices(monkeypatch):
         assert options["judge_backend"]["model"] == "target-model"
         assert options["concurrency"] == 8
         assert options["eval_timeout_s"] == 600
+        assert options["keyframe_version"] == "hybrid-state-v4.13"
         return dict(options), "runtime-config"
 
     async def fake_run_append(current, app_cfg, indices):
@@ -100,6 +102,7 @@ async def test_eval_append_reuses_task_and_only_runs_new_indices(monkeypatch):
             "source_data": {"index": "simple_002", "query": "关闭蓝牙"},
         }],
         options={
+            "keyframe_version": "keyframe-v1.1",
             "concurrency": 8,
             "eval_timeout_s": 600,
             "judge_backend": {
@@ -124,6 +127,24 @@ async def test_eval_append_reuses_task_and_only_runs_new_indices(monkeypatch):
     await asyncio.sleep(0)
     assert captured["indices"] == [1]
     assert captured["runtime_cfg"] == "runtime-config"
+    assert task.options["keyframe_version"] == "hybrid-state-v4.13"
+
+
+@pytest.mark.asyncio
+async def test_eval_append_rejects_different_keyframe_version(monkeypatch):
+    task = _completed_task()
+    task.options["keyframe_version"] = "hybrid-state-v4.13"
+    TASKS[task.id] = task
+    monkeypatch.setattr(server, "cfg", _config)
+
+    with pytest.raises(HTTPException, match="追加必须沿用原版本") as exc:
+        await server.api_eval(EvalReq(
+            mode="operation", submit_mode="append", task_id=task.id,
+            items=[{"id": "new", "query": "关闭蓝牙"}],
+            options={"keyframe_version": "keyframe-v1.0"},
+        ))
+    assert exc.value.status_code == 422
+    assert len(task.items) == 1
 
 
 @pytest.mark.asyncio

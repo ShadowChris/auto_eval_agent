@@ -67,7 +67,7 @@ from .operation_runs import (
     FRAME_FIELDS, evaluation_snapshot, frame_algorithm_version, frame_items, freeze_frame_item, freeze_frames, frozen_evaluation_config,
     validate_conversation_snapshot, verify_frame_item, verify_frames,
 )
-from .operation_versions import DEFAULT_KEYFRAME_VERSION, is_registered_keyframe_version
+from .operation_versions import DEFAULT_KEYFRAME_VERSION, canonical_keyframe_version, is_registered_keyframe_version
 
 
 logger = logging.getLogger(__name__)
@@ -608,7 +608,9 @@ async def _run(
 ) -> None:
     execution_mode = task.options.get("execution_mode", "full") if task.mode == "operation" else "full"
     extract_only = execution_mode == "extract_only"
-    selected_algorithm = task.options.get("keyframe_version") if task.mode == "operation" else None
+    selected_algorithm = (
+        canonical_keyframe_version(task.options.get("keyframe_version")) if task.mode == "operation" else None
+    )
     if execution_mode == "full" and "execution_mode" in task.options:
         _prepare_rerun_items(task, active_item_indices(task.items) if item_indices is None else item_indices)
     snapshot = task.options.get("evaluation_snapshot") if task.mode == "operation" else None
