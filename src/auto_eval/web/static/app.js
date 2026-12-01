@@ -4285,7 +4285,7 @@ createApp({
 
     function operationVersionLabelById(kind, id) {
       if (!id) return "";
-      const version = operationVersions.value[kind].find(entry => entry.id === id);
+      const version = operationVersions.value[kind].find(entry => entry.id === id || entry.aliases?.includes(id));
       return version ? operationVersionLabel(version) : id;
     }
 
@@ -4298,7 +4298,7 @@ createApp({
     function historyKeyframeVersionLabel(item) {
       const reused = item.execution_mode === "evaluate_only";
       const ids = !reused && item.keyframe_version ? [item.keyframe_version] : (item.keyframe_versions || []);
-      const label = ids.map(id => operationVersionLabelById("keyframes", id)).filter(Boolean).join(" / ");
+      const label = [...new Set(ids.map(id => operationVersionLabelById("keyframes", id)).filter(Boolean))].join(" / ");
       return reused ? `复用 · ${label || "版本未记录"}` : (label || "未记录");
     }
 
@@ -4351,6 +4351,7 @@ createApp({
         const data = await response.json();
         if (!response.ok) throw new Error(providerApiErrorText(data));
         operationVersions.value = { ...operationVersions.value, defaults: data.defaults };
+        versionDefaultsDraft.value = { ...data.defaults };
         versionCatalogMessage.value = "默认版本已保存，仅影响未指定版本的新任务。";
       } catch (error) {
         versionCatalogError.value = true;

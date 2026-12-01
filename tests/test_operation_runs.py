@@ -13,7 +13,7 @@ from auto_eval.judges.prompts import OPERATION_SYSTEM
 from auto_eval.web import history, operation_runs, runner, server, tasks
 from auto_eval.web.operation_runs import evaluation_snapshot, freeze_frames, fork_items, verify_frames
 from auto_eval.web.operation_versions import DEFAULT_KEYFRAME_VERSION, LEGACY_KEYFRAME_VERSION, pin_operation_versions
-from auto_eval.web.server import OperationForkReq
+from auto_eval.web.server import EvalReq, OperationForkReq
 from auto_eval.web.tasks import Task
 
 
@@ -41,6 +41,27 @@ def legacy_item(root, identity="a", content=b"old"):
         "id": identity, "query": "打开设置", "context": "交互发生时间：2024年1月1日",
         "answer": "已打开", "video_path": "/missing/video.mp4", "frames": [str(frame)],
         "source_data": {"标签": "保留", "分享链接": "https://example.test/a"},
+    }
+
+
+@pytest.mark.asyncio
+async def test_batch_submission_with_old_id_locks_and_returns_new_id(runtime, monkeypatch):
+    _, cfg = runtime
+    monkeypatch.setattr(server, "cfg", lambda: cfg)
+
+    async def run_without_external_calls(task, runtime_cfg):
+        assert task.options["keyframe_version"] == "keyframe-v1.0"
+        assert task.options["standard_version"] == "operation-v1.0"
+
+    monkeypatch.setattr(server, "run_eval", run_without_external_calls)
+    response = await server.api_eval(EvalReq(
+        mode="operation", items=[{"id": "case", "query": "打开设置"}],
+        options={"keyframe_version": "hybrid-state-v3.2.0"},
+    ))
+    task = tasks.get_live_task(response["task_id"])
+    await task.execution
+    assert response["operation_versions"] == {
+        "keyframe_version": "keyframe-v1.0", "standard_version": "operation-v1.0",
     }
 
 
@@ -129,6 +150,45 @@ async def test_full_mode_rebuilds_missing_frames_while_evaluate_only_never_does(
     assert len(prepared) == 1
     assert task.items[0]["frame_set_id"] != old_version
     assert task.results[0]["correctness"] == "ok"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rerun", [False, True])
+async def test_rename_reuses_old_archive_for_new_run_and_historical_rerun(runtime, monkeypatch, rerun):
+    root, cfg = runtime
+    item = legacy_item(root)
+    original_id = "hybrid-state-v4.13"
+    source_manifest = Path(item["frames"][0]).parent / "keyframes.json"
+    source_manifest.write_text(json.dumps({
+        "algorithm_version": original_id, "selected": [{"index": 1, "time": 3.5}],
+    }))
+    freeze_frames(item, runs_dir=root)
+    frozen_frames = list(item["frames"])
+    archive = Path(frozen_frames[0]).parent
+    original_files = {name: (archive / name).read_bytes() for name in ("manifest.json", "keyframes.json")}
+
+    def unexpected_extraction(*args, **kwargs):
+        pytest.fail("复用归档帧时不应重新抽帧")
+
+    async def judge(*args, **kwargs):
+        return {"correctness": "ok", "category": "operation"}
+
+    monkeypatch.setattr(runner, "prepare_session_operation_item", unexpected_extraction)
+    monkeypatch.setattr(runner, "_eval_one", judge)
+    options = pin_operation_versions({"execution_mode": "full", "keyframe_version": DEFAULT_KEYFRAME_VERSION})
+    task = Task(id="reuse-renamed", mode="operation", items=[item], options=options)
+    if rerun:
+        task.status = "done"
+        task.options["keyframe_version"] = original_id
+        await runner.run_rerun(task, cfg, [0])
+        assert task.rerun_history[-1]["status"] == "done"
+        assert task.options["keyframe_version"] == original_id
+    else:
+        await runner.run_eval(task, cfg)
+    assert task.items[0]["frames"] == frozen_frames
+    assert task.results[0]["correctness"] == "ok"
+    assert task.results[0]["keyframe_version"] == DEFAULT_KEYFRAME_VERSION
+    assert {name: (archive / name).read_bytes() for name in original_files} == original_files
 
 
 @pytest.mark.asyncio
@@ -255,7 +315,7 @@ async def test_fork_does_not_mutate_source_and_preserves_time_ids_and_inputs(run
     root, cfg = runtime
     item = legacy_item(root)
     (Path(item["frames"][0]).parent / "keyframes.json").write_text(json.dumps({
-        "algorithm_version": LEGACY_KEYFRAME_VERSION, "selected": [{"index": 1, "time": 3.5}],
+        "algorithm_version": "hybrid-state-v3.2.0", "selected": [{"index": 1, "time": 3.5}],
     }))
     parent = Task(id="source", mode="operation", items=[item], options={"execution_mode": "full"}, status="done", created_at=1704067200)
     parent.results = [{"index": 0, "item_id": "a", "correctness": "nok", "rationale": "原结果"}]

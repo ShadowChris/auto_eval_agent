@@ -99,6 +99,7 @@ from .operation_runs import EXECUTION_MODES, fork_items, frame_algorithm_version
 from .operation_versions import (
     DEFAULT_KEYFRAME_VERSION,
     OperationVersionDefaults,
+    canonical_keyframe_version,
     current_version_defaults,
     get_keyframe_version,
     list_versions,
@@ -993,12 +994,12 @@ def api_operation_standard_details(version: str) -> dict:
 @app.put("/api/operation/versions/defaults")
 def api_operation_version_defaults(defaults: OperationVersionDefaults) -> dict:
     try:
-        save_version_defaults(defaults)
+        saved = save_version_defaults(defaults)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     except OSError as exc:
         raise HTTPException(500, "无法保存任务类默认版本") from exc
-    return {"defaults": defaults.model_dump()}
+    return {"defaults": saved.model_dump()}
 
 
 @app.put("/api/operation/pipeline-config")
@@ -1393,9 +1394,15 @@ async def api_eval(req: EvalReq):
         ):
             raise HTTPException(409, "目标历史评估集仍有单题任务在执行")
         append_options = dict(append_task.options or {})
-        for key in ("keyframe_version", "standard_version"):
-            if key in req.options and req.options[key] != append_options.get(key):
-                raise HTTPException(422, "追加必须沿用原版本；如需切换版本，请新建任务")
+        if (
+            "keyframe_version" in req.options
+            and canonical_keyframe_version(req.options["keyframe_version"])
+            != canonical_keyframe_version(append_options.get("keyframe_version"))
+        ) or (
+            "standard_version" in req.options
+            and req.options["standard_version"] != append_options.get("standard_version")
+        ):
+            raise HTTPException(422, "追加必须沿用原版本；如需切换版本，请新建任务")
         for key in (
             "concurrency", "eval_timeout_s", "eval_timeout",
             "request_rate_limit",
