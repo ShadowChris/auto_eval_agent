@@ -1,197 +1,120 @@
-<mxfile host="Electron" agent="Codex" pages="2">
+<mxfile host="Electron" agent="Codex" pages="3">
   <diagram id="auto-eval-clean" name="当前系统设计">
-    <mxGraphModel dx="1768" dy="1063" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1800" pageHeight="1200" math="0" shadow="0">
+    <mxGraphModel dx="1600" dy="920" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1600" pageHeight="920" math="0" shadow="0" background="#FFFFFF">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <mxCell id="title" parent="1" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;fontSize=28;fontStyle=1;fontColor=#172033;" value="多场景智能体自动化评估系统" vertex="1">
-          <mxGeometry height="45" width="1000" x="400" y="18" as="geometry" />
+        <mxCell id="header" parent="1" vertex="1" value="" style="rounded=1;arcSize=16;fillColor=#172B42;strokeColor=none;pointerEvents=0;">
+          <mxGeometry x="60" y="32" width="1480" height="87" as="geometry" />
         </mxCell>
-        <mxCell id="subtitle" parent="1" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;fontSize=14;fontColor=#64748B;" value="当前默认：单个终端用户裁判（end_user）｜垂域类综合评估（含垂域视觉评测）+ 任务类评估" vertex="1">
-          <mxGeometry height="28" width="1000" x="400" y="62" as="geometry" />
+        <mxCell id="title" parent="1" vertex="1" value="多场景智能体自动化评估系统" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;fontColor=#475569;fontSize=14;spacing=0;fontColor=#FFFFFF;fontSize=27;fontStyle=1;">
+          <mxGeometry x="87" y="44" width="1415" height="38" as="geometry" />
         </mxCell>
-        <mxCell id="entry_lane" parent="1" style="swimlane;html=1;rounded=1;startSize=34;horizontal=1;fillColor=#F8FAFC;strokeColor=#64748B;strokeWidth=2;fontStyle=1;fontSize=15;swimlaneFillColor=#FFFFFF;" value="统一接入与任务调度" vertex="1">
-          <mxGeometry height="145" width="1660" x="70" y="110" as="geometry" />
+        <mxCell id="subtitle" parent="1" vertex="1" value="系统总览  /  main 基线 7cf215a · 2026-11-30" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;fontColor=#CBD5E1;fontSize=14;spacing=0;">
+          <mxGeometry x="88" y="84" width="1415" height="23" as="geometry" />
         </mxCell>
-        <mxCell id="entry" parent="entry_lane" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#475569;strokeWidth=2;fontSize=13;" value="Web 评估台 / FastAPI API&lt;br&gt;文件导入 · 模式选择 · 参数配置" vertex="1">
-          <mxGeometry height="72" width="255" x="35" y="52" as="geometry" />
+        <mxCell id="entry_band" parent="1" vertex="1" value="" style="rounded=1;arcSize=8;fillColor=#F8FAFC;strokeColor=#CBD5E1;opacity=100;pointerEvents=0;">
+          <mxGeometry x="60" y="143" width="1480" height="164" as="geometry" />
         </mxCell>
-        <mxCell id="mode_input" parent="entry_lane" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F1F5F9;strokeColor=#64748B;strokeWidth=2;fontSize=13;" value="评估数据输入&lt;br&gt;垂域类：Query + Answer + 可选回答录屏&lt;br&gt;任务类：Query + 操作录屏" vertex="1">
-          <mxGeometry height="72" width="255" x="345" y="52" as="geometry" />
+        <mxCell id="entry_band_label" parent="1" vertex="1" value="01  平台接入与任务编排" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;fontColor=#475569;fontSize=14;spacing=0;fontColor=#334155;fontSize=17;fontStyle=1;">
+          <mxGeometry x="78" y="152" width="1444" height="32" as="geometry" />
         </mxCell>
-        <mxCell id="parse" parent="entry_lane" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F1F5F9;strokeColor=#64748B;strokeWidth=2;fontSize=13;" value="输入解析与校验&lt;br&gt;字段归一化 · 路径校验 · 错误隔离" vertex="1">
-          <mxGeometry height="72" width="255" x="655" y="52" as="geometry" />
+        <mxCell id="web" parent="1" vertex="1" value="&lt;b style=&quot;color:#334155;font-size:16px&quot;&gt;Web 评估台&lt;/b&gt;&lt;div style=&quot;margin-top:6px;line-height:1.4&quot;&gt;任务类（录屏） · 任务类对比分析&lt;br&gt;工作区另有版本管理与专家经验&lt;/div&gt;" style="rounded=1;arcSize=12;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=8;fillColor=#FFFFFF;strokeColor=#CBD5E1;fontColor=#334155;fontSize=14;">
+          <mxGeometry x="83" y="191" width="322" height="94" as="geometry" />
         </mxCell>
-        <mxCell id="schedule" parent="entry_lane" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F1F5F9;strokeColor=#64748B;strokeWidth=2;fontSize=13;" value="Task 调度&lt;br&gt;逐题并发 · 超时/重试 · 进度持久化" vertex="1">
-          <mxGeometry height="72" width="255" x="965" y="52" as="geometry" />
+        <mxCell id="api" parent="1" vertex="1" value="&lt;b style=&quot;color:#334155;font-size:16px&quot;&gt;Web / API 评估输入&lt;/b&gt;&lt;div style=&quot;margin-top:6px;line-height:1.4&quot;&gt;批量导入 JSONL / CSV / Excel 或单题 API&lt;br&gt;Query、录屏、可选上下文与用户图片&lt;/div&gt;" style="rounded=1;arcSize=12;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=8;fillColor=#FFFFFF;strokeColor=#CBD5E1;fontColor=#334155;fontSize=14;">
+          <mxGeometry x="445" y="191" width="322" height="94" as="geometry" />
         </mxCell>
-        <mxCell id="config" parent="entry_lane" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F3E8FF;strokeColor=#7E22CE;strokeWidth=2;fontSize=13;" value="配置驱动&lt;br&gt;end_user 裁判 · Prompt · Skill 规则&lt;br&gt;评分维度 · rich_content 视觉配置" vertex="1">
-          <mxGeometry height="72" width="350" x="1275" y="52" as="geometry" />
+        <mxCell id="normalize" parent="1" vertex="1" value="&lt;b style=&quot;color:#334155;font-size:16px&quot;&gt;输入校验与归组&lt;/b&gt;&lt;div style=&quot;margin-top:6px;line-height:1.4&quot;&gt;统一字段、保留原始行序&lt;br&gt;区分单轮与多轮，隔离输入异常&lt;/div&gt;" style="rounded=1;arcSize=12;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=8;fillColor=#FFFFFF;strokeColor=#CBD5E1;fontColor=#334155;fontSize=14;">
+          <mxGeometry x="807" y="191" width="322" height="94" as="geometry" />
         </mxCell>
-        <mxCell id="e_entry_1" edge="1" parent="entry_lane" source="entry" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#64748B;strokeWidth=2;" target="mode_input">
-          <mxGeometry relative="1" as="geometry" />
+        <mxCell id="jobs" parent="1" vertex="1" value="&lt;b style=&quot;color:#334155;font-size:16px&quot;&gt;后台任务&lt;/b&gt;&lt;div style=&quot;margin-top:6px;line-height:1.4&quot;&gt;批跑、追加、取消、逐题重跑&lt;br&gt;SSE 进度与历史快照&lt;/div&gt;" style="rounded=1;arcSize=12;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=8;fillColor=#FFFFFF;strokeColor=#CBD5E1;fontColor=#334155;fontSize=14;">
+          <mxGeometry x="1169" y="191" width="347" height="94" as="geometry" />
         </mxCell>
-        <mxCell id="e_entry_2" edge="1" parent="entry_lane" source="mode_input" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#64748B;strokeWidth=2;" target="parse">
-          <mxGeometry relative="1" as="geometry" />
+        <mxCell id="operation_band" parent="1" vertex="1" value="" style="rounded=1;arcSize=8;fillColor=#FFF7ED;strokeColor=#FDBA74;opacity=100;pointerEvents=0;">
+          <mxGeometry x="60" y="353" width="1010" height="269" as="geometry" />
         </mxCell>
-        <mxCell id="e_entry_3" edge="1" parent="entry_lane" source="parse" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#64748B;strokeWidth=2;" target="schedule">
-          <mxGeometry relative="1" as="geometry" />
+        <mxCell id="operation_band_label" parent="1" vertex="1" value="02  任务类录屏评估 · 当前 Web 主链路" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;fontColor=#475569;fontSize=14;spacing=0;fontColor=#9A3412;fontSize=17;fontStyle=1;">
+          <mxGeometry x="78" y="362" width="974" height="32" as="geometry" />
         </mxCell>
-        <mxCell id="e_entry_4" edge="1" parent="entry_lane" source="config" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=open;endFill=0;dashed=1;strokeColor=#7E22CE;strokeWidth=2;" target="schedule">
-          <mxGeometry relative="1" as="geometry" />
+        <mxCell id="media" parent="1" vertex="1" value="&lt;b style=&quot;color:#9A3412;font-size:16px&quot;&gt;下载与抽帧&lt;/b&gt;&lt;div style=&quot;margin-top:6px;line-height:1.4&quot;&gt;本地录屏跳过下载&lt;br&gt;按时间窗抽帧 / 校验并复用有效帧&lt;/div&gt;" style="rounded=1;arcSize=12;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=8;fillColor=#FFFFFF;strokeColor=#FDBA74;fontColor=#334155;fontSize=14;">
+          <mxGeometry x="83" y="405" width="300" height="112" as="geometry" />
         </mxCell>
-        <mxCell id="domain_lane" parent="1" style="swimlane;html=1;rounded=1;startSize=38;horizontal=1;fillColor=#EFF6FF;strokeColor=#2563EB;strokeWidth=2;fontStyle=1;fontSize=16;swimlaneFillColor=#F8FBFF;" value="垂域类综合评估（single + rich_content_quality）" vertex="1">
-          <mxGeometry height="430" width="1090" x="70" y="310" as="geometry" />
+        <mxCell id="evidence" parent="1" vertex="1" value="&lt;b style=&quot;color:#9A3412;font-size:16px&quot;&gt;组装当前轮证据&lt;/b&gt;&lt;div style=&quot;margin-top:6px;line-height:1.4&quot;&gt;单轮只使用当前输入&lt;br&gt;多轮只使用截至本轮的历史和画面&lt;/div&gt;" style="rounded=1;arcSize=12;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=8;fillColor=#FFFFFF;strokeColor=#FDBA74;fontColor=#334155;fontSize=14;">
+          <mxGeometry x="414" y="405" width="300" height="112" as="geometry" />
         </mxCell>
-        <mxCell id="d1" parent="domain_lane" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#DBEAFE;strokeColor=#2563EB;strokeWidth=2;fontSize=13;" value="① 构造评估样本&lt;br&gt;Query · Context? · Answer&lt;br&gt;Competitor? · Reference?" vertex="1">
-          <mxGeometry height="82" width="170" x="16" y="58" as="geometry" />
+        <mxCell id="judge" parent="1" vertex="1" value="&lt;b style=&quot;color:#5B21B6;font-size:16px&quot;&gt;终端用户视觉裁判&lt;/b&gt;&lt;div style=&quot;margin-top:6px;line-height:1.4&quot;&gt;按锁定的任务类标准判断&lt;br&gt;输出判定、理由、维度和卡片结果&lt;/div&gt;" style="rounded=1;arcSize=12;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=8;fillColor=#FFFFFF;strokeColor=#C4B5FD;fontColor=#334155;fontSize=14;">
+          <mxGeometry x="745" y="405" width="302" height="112" as="geometry" />
         </mxCell>
-        <mxCell id="d2" parent="domain_lane" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#DBEAFE;strokeColor=#2563EB;strokeWidth=2;fontSize=13;" value="② 垂域识别&lt;br&gt;轻量分类&lt;br&gt;SkillRouter 匹配规则" vertex="1">
-          <mxGeometry height="82" width="170" x="220" y="58" as="geometry" />
+        <mxCell id="config_note" parent="1" vertex="1" value="抽帧算法与评估标准可分别选版本 · 支持全流程、只抽帧、严格复用帧评估&lt;br&gt;下载、抽帧、模型评估分阶段并发；模型请求速率独立限制" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;fontColor=#475569;fontSize=14;spacing=0;fontColor=#7C2D12;fontSize=14;">
+          <mxGeometry x="84" y="533" width="960" height="60" as="geometry" />
         </mxCell>
-        <mxCell id="d4" parent="domain_lane" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#DBEAFE;strokeColor=#2563EB;strokeWidth=2;fontSize=12;fontStyle=1;" value="⑧ 视觉证据融入 Context&lt;br&gt;enriched_context =&lt;br&gt;原 Context + visual_description" vertex="1">
-          <mxGeometry height="92" width="180" x="690" y="53" as="geometry" />
+        <mxCell id="compat_band" parent="1" vertex="1" value="" style="rounded=1;arcSize=8;fillColor=#EFF6FF;strokeColor=#93C5FD;opacity=100;pointerEvents=0;">
+          <mxGeometry x="1110" y="353" width="430" height="269" as="geometry" />
         </mxCell>
-        <mxCell id="d_tools" parent="domain_lane" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EDE9FE;strokeColor=#7C3AED;strokeWidth=2;fontSize=12;fontStyle=1;" value="⑨ 终端用户单裁判&lt;br&gt;RubricJudge（end_user）&lt;br&gt;统一评价文字与富内容" vertex="1">
-          <mxGeometry height="92" width="170" x="895" y="53" as="geometry" />
+        <mxCell id="compat_band_label" parent="1" vertex="1" value="兼容能力 · 当前不展示 Web 入口" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;fontColor=#475569;fontSize=14;spacing=0;fontColor=#1E40AF;fontSize=17;fontStyle=1;">
+          <mxGeometry x="1128" y="362" width="394" height="32" as="geometry" />
         </mxCell>
-        <mxCell id="d_result" parent="domain_lane" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#DCFCE7;strokeColor=#16A34A;strokeWidth=2;fontSize=12;" value="垂域类综合结果&lt;br&gt;correctness · rubric · total · Top 3 问题&lt;br&gt;+ 挂卡/Superlink数量、内容、适配性和证据帧" vertex="1">
-          <mxGeometry height="82" width="375" x="690" y="292" as="geometry" />
+        <mxCell id="domain" parent="1" vertex="1" value="&lt;b style=&quot;color:#1E40AF;font-size:16px&quot;&gt;垂域问答与视觉链路&lt;/b&gt;&lt;div style=&quot;margin-top:6px;line-height:1.4&quot;&gt;后端与历史兼容；可选自动垂域分类&lt;/div&gt;" style="rounded=1;arcSize=12;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=8;fillColor=#FFFFFF;strokeColor=#93C5FD;fontColor=#334155;fontSize=14;">
+          <mxGeometry x="1132" y="405" width="386" height="78" as="geometry" />
         </mxCell>
-        <mxCell id="d_note" parent="domain_lane" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#93C5FD;dashed=1;fontSize=11;fontColor=#1E3A8A;" value="融合原则：只把客观 visual_description 注入 Context；relation / suitability 等评价结论不注入，作为独立视觉明细保留，避免影响最终裁判。" vertex="1">
-          <mxGeometry height="48" width="645" x="20" y="326" as="geometry" />
+        <mxCell id="multi_group" parent="1" vertex="1" value="&lt;b style=&quot;color:#1E40AF;font-size:16px&quot;&gt;任务类多组评估（Beta）&lt;/b&gt;&lt;div style=&quot;margin-top:6px;line-height:1.4&quot;&gt;后端保留；与已评估结果对比分析区分&lt;/div&gt;" style="rounded=1;arcSize=12;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=8;fillColor=#FFFFFF;strokeColor=#93C5FD;fontColor=#334155;fontSize=14;">
+          <mxGeometry x="1132" y="497" width="386" height="78" as="geometry" />
         </mxCell>
-        <mxCell id="e_d1_d2" edge="1" parent="domain_lane" source="d1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#2563EB;strokeWidth=2;" target="d2">
-          <mxGeometry relative="1" as="geometry" />
+        <mxCell id="out_band" parent="1" vertex="1" value="" style="rounded=1;arcSize=8;fillColor=#F0FDF4;strokeColor=#86EFAC;opacity=100;pointerEvents=0;">
+          <mxGeometry x="60" y="674" width="1480" height="174" as="geometry" />
         </mxCell>
-        <mxCell id="e_d2_d3" edge="1" parent="domain_lane" source="d2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#2563EB;strokeWidth=2;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" target="d4">
-          <mxGeometry relative="1" as="geometry">
-            <mxPoint x="410" y="98.99999999999977" as="targetPoint" />
-          </mxGeometry>
+        <mxCell id="out_band_label" parent="1" vertex="1" value="03  结果、分析与追溯" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;fontColor=#475569;fontSize=14;spacing=0;fontColor=#166534;fontSize=17;fontStyle=1;">
+          <mxGeometry x="78" y="683" width="1444" height="32" as="geometry" />
         </mxCell>
-        <mxCell id="e_d4_tools" edge="1" parent="domain_lane" source="d4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#7C3AED;strokeWidth=2;" target="d_tools">
-          <mxGeometry relative="1" as="geometry" />
+        <mxCell id="results" parent="1" vertex="1" value="&lt;b style=&quot;color:#166534;font-size:16px&quot;&gt;逐题结果与历史&lt;/b&gt;&lt;div style=&quot;margin-top:6px;line-height:1.4&quot;&gt;对外判定：ok / nok / no_support&lt;br&gt;原始裁判判定、起止时刻与版本记录可追溯&lt;/div&gt;" style="rounded=1;arcSize=12;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=8;fillColor=#FFFFFF;strokeColor=#86EFAC;fontColor=#334155;fontSize=14;">
+          <mxGeometry x="83" y="725" width="445" height="98" as="geometry" />
         </mxCell>
-        <mxCell id="e_d4_result" edge="1" parent="domain_lane" source="d_tools" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#16A34A;strokeWidth=2;exitX=0.5;exitY=1;entryX=0.75;entryY=0;" target="d_result">
-          <mxGeometry relative="1" as="geometry" />
+        <mxCell id="reports" parent="1" vertex="1" value="&lt;b style=&quot;color:#166534;font-size:16px&quot;&gt;统计与对比分析&lt;/b&gt;&lt;div style=&quot;margin-top:6px;line-height:1.4&quot;&gt;历史与上传结果集横向对比&lt;br&gt;效果问题、需复核类别分开统计&lt;/div&gt;" style="rounded=1;arcSize=12;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=8;fillColor=#FFFFFF;strokeColor=#86EFAC;fontColor=#334155;fontSize=14;">
+          <mxGeometry x="571" y="725" width="445" height="98" as="geometry" />
         </mxCell>
-        <mxCell id="rc_group" parent="domain_lane" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ECFEFF;fillOpacity=18;strokeColor=#0891B2;strokeWidth=2;dashed=1;dashPattern=8 8;verticalAlign=top;align=left;spacingTop=5;spacingLeft=10;fontStyle=1;fontSize=12;fontColor=#155E75;pointerEvents=0;" value="垂域视觉评测支路" vertex="1">
-          <mxGeometry height="122" width="870" x="10" y="154" as="geometry" />
+        <mxCell id="export" parent="1" vertex="1" value="&lt;b style=&quot;color:#166534;font-size:16px&quot;&gt;导出与证据&lt;/b&gt;&lt;div style=&quot;margin-top:6px;line-height:1.4&quot;&gt;Excel / JSONL / HTML 等；原始输入明细&lt;br&gt;录屏、抽帧 ZIP、judge_calls 与日志&lt;/div&gt;" style="rounded=1;arcSize=12;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=8;fillColor=#FFFFFF;strokeColor=#86EFAC;fontColor=#334155;fontSize=14;">
+          <mxGeometry x="1059" y="725" width="457" height="98" as="geometry" />
         </mxCell>
-        <mxCell id="e_d1_rc1" edge="1" parent="domain_lane" source="d1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#0891B2;strokeWidth=2;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="rc1">
-          <mxGeometry relative="1" as="geometry" />
+        <mxCell id="footer" parent="1" vertex="1" value="图示范围：仓库已提交的系统能力；任务类的执行与版本细节见「任务类录屏评估链路」。" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;fontColor=#475569;fontSize=12;spacing=0;">
+          <mxGeometry x="63" y="861" width="1465" height="25" as="geometry" />
         </mxCell>
-        <mxCell id="e_rc5_merge" edge="1" parent="domain_lane" source="rc5" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#2563EB;strokeWidth=2;exitX=0.5;exitY=0;entryX=0.5;entryY=1;" target="d4">
-          <mxGeometry relative="1" as="geometry" />
+        <mxCell id="e_web_input" parent="1" edge="1" source="web" target="api" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#64748B;strokeWidth=2;exitX=1;exitY=0.5;entryX=0;entryY=0.5;">
+          <mxGeometry relative="1" as="geometry"></mxGeometry>
         </mxCell>
-        <mxCell id="rc1" parent="domain_lane" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#CFFAFE;strokeColor=#0891B2;strokeWidth=2;fontSize=11;" value="③ 可选回答录屏&lt;br&gt;Answer Text&lt;br&gt;内容时间窗" vertex="1">
-          <mxGeometry height="82" width="130" x="20" y="180" as="geometry" />
+        <mxCell id="e_input_normalize" parent="1" edge="1" source="api" target="normalize" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#64748B;strokeWidth=2;exitX=1;exitY=0.5;entryX=0;entryY=0.5;">
+          <mxGeometry relative="1" as="geometry"></mxGeometry>
         </mxCell>
-        <mxCell id="rc2" parent="domain_lane" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#CFFAFE;strokeColor=#0891B2;strokeWidth=2;fontSize=11;" value="④ 视频准备与抽帧&lt;br&gt;密集采样 + 场景变化&lt;br&gt;状态去重" vertex="1">
-          <mxGeometry height="82" width="130" x="170" y="180" as="geometry" />
+        <mxCell id="e_normalize_jobs" parent="1" edge="1" source="normalize" target="jobs" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#64748B;strokeWidth=2;exitX=1;exitY=0.5;entryX=0;entryY=0.5;">
+          <mxGeometry relative="1" as="geometry"></mxGeometry>
         </mxCell>
-        <mxCell id="rc3" parent="domain_lane" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EDE9FE;strokeColor=#7C3AED;strokeWidth=2;fontSize=11;fontStyle=1;" value="⑤ 单视觉裁判&lt;br&gt;RichContentJudge&lt;br&gt;跨帧识别去重" vertex="1">
-          <mxGeometry height="82" width="150" x="320" y="180" as="geometry" />
+        <mxCell id="e_media_evidence" parent="1" edge="1" source="media" target="evidence" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#C2410C;strokeWidth=2;exitX=1;exitY=0.5;entryX=0;entryY=0.5;">
+          <mxGeometry relative="1" as="geometry"></mxGeometry>
         </mxCell>
-        <mxCell id="rc4" parent="domain_lane" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#CFFAFE;strokeColor=#0891B2;strokeWidth=2;fontSize=11;" value="⑥ 结构化视觉发现&lt;br&gt;挂卡/Superlink明细&lt;br&gt;数量 · 适配性 · 证据帧" vertex="1">
-          <mxGeometry height="82" width="180" x="490" y="180" as="geometry" />
+        <mxCell id="e_evidence_judge" parent="1" edge="1" source="evidence" target="judge" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#7C3AED;strokeWidth=2;exitX=1;exitY=0.5;entryX=0;entryY=0.5;">
+          <mxGeometry relative="1" as="geometry"></mxGeometry>
         </mxCell>
-        <mxCell id="rc5" parent="domain_lane" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#DBEAFE;strokeColor=#2563EB;strokeWidth=2;fontSize=11;" value="⑦ 视觉结果过滤&lt;br&gt;只提取客观&lt;br&gt;visual_description" vertex="1">
-          <mxGeometry height="82" width="180" x="690" y="180" as="geometry" />
-        </mxCell>
-        <mxCell id="e_rc1_rc2" edge="1" parent="domain_lane" source="rc1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#0891B2;strokeWidth=2;" target="rc2">
-          <mxGeometry relative="1" as="geometry" />
-        </mxCell>
-        <mxCell id="e_rc2_rc3" edge="1" parent="domain_lane" source="rc2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#7C3AED;strokeWidth=2;" target="rc3">
-          <mxGeometry relative="1" as="geometry" />
-        </mxCell>
-        <mxCell id="e_rc3_rc4" edge="1" parent="domain_lane" source="rc3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#0891B2;strokeWidth=2;" target="rc4">
-          <mxGeometry relative="1" as="geometry" />
-        </mxCell>
-        <mxCell id="e_rc4_rc5" edge="1" parent="domain_lane" source="rc4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#2563EB;strokeWidth=2;" target="rc5">
-          <mxGeometry relative="1" as="geometry" />
-        </mxCell>
-        <mxCell id="task_lane" parent="1" style="swimlane;html=1;rounded=1;startSize=38;horizontal=1;fillColor=#FFF7ED;strokeColor=#EA580C;strokeWidth=2;fontStyle=1;fontSize=16;swimlaneFillColor=#FFFBF7;" value="任务类评估（operation）" vertex="1">
-          <mxGeometry height="430" width="520" x="1210" y="310" as="geometry" />
-        </mxCell>
-        <mxCell id="t1" parent="task_lane" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFEDD5;strokeColor=#EA580C;strokeWidth=2;fontSize=13;" value="① 任务执行数据&lt;br&gt;Query · Context? · 录屏&lt;br&gt;Agent 自述? · 时间窗?" vertex="1">
-          <mxGeometry height="82" width="145" x="20" y="60" as="geometry" />
-        </mxCell>
-        <mxCell id="t2" parent="task_lane" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFEDD5;strokeColor=#EA580C;strokeWidth=2;fontSize=13;" value="② 视频准备&lt;br&gt;路径与时长校验&lt;br&gt;会话目录 · 缓存" vertex="1">
-          <mxGeometry height="82" width="145" x="185" y="60" as="geometry" />
-        </mxCell>
-        <mxCell id="t3" parent="task_lane" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FED7AA;strokeColor=#C2410C;strokeWidth=2;fontSize=13;" value="③ 关键帧提取&lt;br&gt;固定采样 + 场景变化&lt;br&gt;状态去重 + 末帧保护" vertex="1">
-          <mxGeometry height="82" width="145" x="350" y="60" as="geometry" />
-        </mxCell>
-        <mxCell id="t4" parent="task_lane" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFEDD5;strokeColor=#EA580C;strokeWidth=2;fontSize=13;" value="④ 视觉输入组装&lt;br&gt;Query + Context + 自述&lt;br&gt;按时间排序的多张图片" vertex="1">
-          <mxGeometry height="82" width="225" x="270" y="175" as="geometry" />
-        </mxCell>
-        <mxCell id="t_judge" parent="task_lane" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EDE9FE;strokeColor=#7C3AED;strokeWidth=2;fontSize=13;fontStyle=1;" value="⑤ 终端用户单视觉裁判（end_user）&lt;br&gt;依据 operation 评分标准判断目标完成、操作过程与最终状态；证据不足判 others" vertex="1">
-          <mxGeometry height="82" width="225" x="20" y="175" as="geometry" />
-        </mxCell>
-        <mxCell id="t_result" parent="task_lane" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#DCFCE7;strokeColor=#16A34A;strokeWidth=2;fontSize=13;" value="任务类单题结果&lt;br&gt;操作完成度 · 步骤正确性 · correctness · total · rationale · 视觉证据" vertex="1">
-          <mxGeometry height="82" width="475" x="20" y="292" as="geometry" />
-        </mxCell>
-        <mxCell id="t_note" parent="task_lane" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#FDBA74;dashed=1;fontSize=11;fontColor=#7C2D12;" value="端侧批跑与录屏为上游输入；端侧状态融合仍在规划中。" vertex="1">
-          <mxGeometry height="30" width="475" x="20" y="388" as="geometry" />
-        </mxCell>
-        <mxCell id="e_t1_t2" edge="1" parent="task_lane" source="t1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#EA580C;strokeWidth=2;" target="t2">
-          <mxGeometry relative="1" as="geometry" />
-        </mxCell>
-        <mxCell id="e_t2_t3" edge="1" parent="task_lane" source="t2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#EA580C;strokeWidth=2;" target="t3">
-          <mxGeometry relative="1" as="geometry" />
-        </mxCell>
-        <mxCell id="e_t3_t4" edge="1" parent="task_lane" source="t3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#EA580C;strokeWidth=2;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="t4">
-          <mxGeometry relative="1" as="geometry" />
-        </mxCell>
-        <mxCell id="e_t4_judge" edge="1" parent="task_lane" source="t4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#7C3AED;strokeWidth=2;exitX=0;exitY=0.5;entryX=1;entryY=0.5;" target="t_judge">
-          <mxGeometry relative="1" as="geometry" />
-        </mxCell>
-        <mxCell id="e_judge_tresult" edge="1" parent="task_lane" source="t_judge" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#16A34A;strokeWidth=2;exitX=0.5;exitY=1;entryX=0.25;entryY=0;" target="t_result">
-          <mxGeometry relative="1" as="geometry" />
-        </mxCell>
-        <mxCell id="output_lane" parent="1" style="swimlane;html=1;rounded=1;startSize=38;horizontal=1;fillColor=#F0FDF4;strokeColor=#16A34A;strokeWidth=2;fontStyle=1;fontSize=16;swimlaneFillColor=#FAFFFB;" value="统一结果处理与交付" vertex="1">
-          <mxGeometry height="285" width="1660" x="70" y="790" as="geometry" />
-        </mxCell>
-        <mxCell id="domain_normalize" parent="output_lane" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#DBEAFE;strokeColor=#2563EB;strokeWidth=2;fontSize=13;" value="垂域综合结果标准化&lt;br&gt;统一文字评分与挂卡视觉明细&lt;br&gt;Reference 存在时补充元评测" vertex="1">
-          <mxGeometry height="90" width="400" x="345" y="60" as="geometry" />
-        </mxCell>
-        <mxCell id="task_normalize" parent="output_lane" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFEDD5;strokeColor=#EA580C;strokeWidth=2;fontSize=13;" value="任务结果标准化&lt;br&gt;统一完成状态与评分结构&lt;br&gt;保留视觉证据和无法判断信息" vertex="1">
-          <mxGeometry height="90" width="400" x="1200" y="60" as="geometry" />
-        </mxCell>
-        <mxCell id="summary" parent="output_lane" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#DCFCE7;strokeColor=#16A34A;strokeWidth=2;fontSize=13;fontStyle=1;" value="统一批量汇总与交付&lt;br&gt;正确率/问题率 · 平均分 · 垂域与维度分析　｜　SSE / Web / CSV / JSON / XLSX　｜　历史、关键帧、judge_calls 与运行日志" vertex="1">
-          <mxGeometry height="70" width="660" x="500" y="190" as="geometry" />
-        </mxCell>
-        <mxCell id="e_domain_summary" edge="1" parent="output_lane" source="domain_normalize" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#2563EB;strokeWidth=2;exitX=0.5;exitY=1;entryX=0.25;entryY=0;" target="summary">
-          <mxGeometry relative="1" as="geometry" />
-        </mxCell>
-        <mxCell id="e_task_summary" edge="1" parent="output_lane" source="task_normalize" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#EA580C;strokeWidth=2;exitX=0.5;exitY=1;entryX=0.75;entryY=0;" target="summary">
-          <mxGeometry relative="1" as="geometry" />
-        </mxCell>
-        <mxCell id="legend" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#CBD5E1;fontSize=12;fontColor=#475569;" value="蓝色：垂域综合评估　　青色：垂域视觉评测支路　　橙色：任务类评估　　紫色：终端用户裁判　　绿色：结果与交付" vertex="1">
-          <mxGeometry height="45" width="1020" x="390" y="1090" as="geometry" />
-        </mxCell>
-        <mxCell id="e_schedule_domain" edge="1" parent="1" source="schedule" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;html=1;endArrow=block;endFill=1;strokeColor=#2563EB;strokeWidth=2;fontSize=11;exitX=0.35;exitY=1;entryX=0.5;entryY=0;" target="d1" value="垂域类">
+        <mxCell id="e_jobs_operation" parent="1" edge="1" source="jobs" target="media" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#C2410C;strokeWidth=2;exitX=0.22;exitY=1;entryX=0.98;entryY=0;">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
-              <mxPoint x="1124" y="270" />
-              <mxPoint x="175" y="270" />
+              <mxPoint x="1245" y="327" />
+              <mxPoint x="377" y="327" />
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e_schedule_task" edge="1" parent="1" source="schedule" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;html=1;endArrow=block;endFill=1;strokeColor=#EA580C;strokeWidth=2;fontSize=11;exitX=0.75;exitY=1;entryX=0.5;entryY=0;" target="t1" value="任务类">
+        <mxCell id="e_judge_results" parent="1" edge="1" source="judge" target="results" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#16A34A;strokeWidth=2;exitX=0.5;exitY=1;entryX=0.5;entryY=0;exitX=0.85;">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
-              <mxPoint x="1226" y="288" />
-              <mxPoint x="1303" y="288" />
+              <mxPoint x="1001" y="645" />
+              <mxPoint x="306" y="645" />
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e_domain_output" edge="1" parent="1" source="d_result" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;html=1;endArrow=block;endFill=1;strokeColor=#2563EB;strokeWidth=2;fontSize=11;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="domain_normalize" value="垂域结果">
-          <mxGeometry relative="1" as="geometry" />
+        <mxCell id="e_result_report" parent="1" edge="1" source="results" target="reports" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#16A34A;strokeWidth=2;exitX=1;exitY=0.5;entryX=0;entryY=0.5;">
+          <mxGeometry relative="1" as="geometry"></mxGeometry>
         </mxCell>
-        <mxCell id="e_task_output" edge="1" parent="1" source="t_result" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;html=1;endArrow=block;endFill=1;strokeColor=#EA580C;strokeWidth=2;fontSize=11;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="task_normalize" value="任务结果">
-          <mxGeometry relative="1" as="geometry" />
+        <mxCell id="e_report_export" parent="1" edge="1" source="reports" target="export" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#16A34A;strokeWidth=2;exitX=1;exitY=0.5;entryX=0;entryY=0.5;">
+          <mxGeometry relative="1" as="geometry"></mxGeometry>
         </mxCell>
       </root>
     </mxGraphModel>
@@ -204,7 +127,7 @@
         <mxCell id="r_title" value="垂域视觉评测：当前实现与垂域类整合规划" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;fontSize=27;fontStyle=1;fontColor=#172033;" vertex="1" parent="r1">
           <mxGeometry x="300" y="18" width="1200" height="46" as="geometry" />
         </mxCell>
-        <mxCell id="r_subtitle" value="当前为独立视频视觉模式；综合模式已实现“两阶段评估”，后续计划作为垂域类评估的视觉证据能力" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;fontSize=14;fontColor=#64748B;" vertex="1" parent="r1">
+        <mxCell id="r_subtitle" value="当前 Web 不显示独立入口；后端与历史兼容保留视觉评测和两阶段综合评估。图中虚线为规划。" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;fontSize=14;fontColor=#64748B;" vertex="1" parent="r1">
           <mxGeometry x="300" y="64" width="1200" height="28" as="geometry" />
         </mxCell>
         <mxCell id="r_input_lane" value="统一输入与视频准备" style="swimlane;html=1;rounded=1;startSize=34;horizontal=1;fillColor=#F8FAFC;strokeColor=#64748B;strokeWidth=2;fontStyle=1;fontSize=15;swimlaneFillColor=#FFFFFF;" vertex="1" parent="r1">
@@ -360,6 +283,153 @@
         </mxCell>
         <mxCell id="r_e_p4_p5" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;dashed=1;strokeColor=#16A34A;strokeWidth=2;" edge="1" parent="r_plan_lane" source="r_p4" target="r_p5">
           <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="operation-current-pipeline" name="任务类录屏评估链路">
+    <mxGraphModel dx="1600" dy="1160" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1600" pageHeight="1160" math="0" shadow="0" background="#FFFFFF">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="header" parent="1" vertex="1" value="" style="rounded=1;arcSize=16;fillColor=#172B42;strokeColor=none;pointerEvents=0;">
+          <mxGeometry x="60" y="32" width="1480" height="87" as="geometry" />
+        </mxCell>
+        <mxCell id="title" parent="1" vertex="1" value="任务类录屏评估链路" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;fontColor=#475569;fontSize=14;spacing=0;fontColor=#FFFFFF;fontSize=27;fontStyle=1;">
+          <mxGeometry x="87" y="44" width="1415" height="38" as="geometry" />
+        </mxCell>
+        <mxCell id="subtitle" parent="1" vertex="1" value="任务类（operation）  /  输入归组 → 分阶段执行 → 逐题判定和追溯" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;fontColor=#475569;fontSize=14;spacing=0;fontColor=#CBD5E1;fontSize=14;">
+          <mxGeometry x="88" y="84" width="1415" height="23" as="geometry" />
+        </mxCell>
+        <mxCell id="inputs" parent="1" vertex="1" value="" style="rounded=1;arcSize=8;fillColor=#EFF6FF;strokeColor=#93C5FD;opacity=100;pointerEvents=0;">
+          <mxGeometry x="60" y="143" width="1480" height="253" as="geometry" />
+        </mxCell>
+        <mxCell id="inputs_label" parent="1" vertex="1" value="01  输入校验：会话分组不等于多轮" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;fontColor=#475569;fontSize=14;spacing=0;fontColor=#1E40AF;fontSize=17;fontStyle=1;">
+          <mxGeometry x="78" y="152" width="1444" height="32" as="geometry" />
+        </mxCell>
+        <mxCell id="raw" parent="1" vertex="1" value="&lt;b style=&quot;color:#1E40AF;font-size:16px&quot;&gt;评估输入&lt;/b&gt;&lt;div style=&quot;margin-top:6px;line-height:1.4&quot;&gt;Query、录屏；可选上下文、附件、自述&lt;br&gt;session_group / 从 0 开始的 turn_index&lt;/div&gt;" style="rounded=1;arcSize=12;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=8;fillColor=#FFFFFF;strokeColor=#93C5FD;fontColor=#334155;fontSize=14;">
+          <mxGeometry x="86" y="238" width="350" height="106" as="geometry" />
+        </mxCell>
+        <mxCell id="single" parent="1" vertex="1" value="&lt;b style=&quot;color:#1E40AF;font-size:16px&quot;&gt;单轮&lt;/b&gt;&lt;div style=&quot;margin-top:6px;line-height:1.4&quot;&gt;无多轮信息，或同组只有第 0 轮；保留会话字段&lt;/div&gt;" style="rounded=1;arcSize=12;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=8;fillColor=#FFFFFF;strokeColor=#93C5FD;fontColor=#334155;fontSize=14;">
+          <mxGeometry x="522" y="192" width="473" height="76" as="geometry" />
+        </mxCell>
+        <mxCell id="rounds" parent="1" vertex="1" value="&lt;b style=&quot;color:#1E40AF;font-size:16px&quot;&gt;多轮&lt;/b&gt;&lt;div style=&quot;margin-top:6px;line-height:1.4&quot;&gt;同组有连续后续轮；逐轮校验时间窗并构建历史前缀&lt;/div&gt;" style="rounded=1;arcSize=12;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=8;fillColor=#FFFFFF;strokeColor=#93C5FD;fontColor=#334155;fontSize=14;">
+          <mxGeometry x="522" y="281" width="473" height="76" as="geometry" />
+        </mxCell>
+        <mxCell id="work" parent="1" vertex="1" value="&lt;b style=&quot;color:#1E40AF;font-size:16px&quot;&gt;逐题执行项&lt;/b&gt;&lt;div style=&quot;margin-top:6px;line-height:1.4&quot;&gt;保持原始行序；每轮只评当前承接要求&lt;br&gt;缺首轮、重复轮或断轮按输入失败处理&lt;/div&gt;" style="rounded=1;arcSize=12;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=8;fillColor=#FFFFFF;strokeColor=#93C5FD;fontColor=#334155;fontSize=14;">
+          <mxGeometry x="1080" y="238" width="435" height="106" as="geometry" />
+        </mxCell>
+        <mxCell id="legacy" parent="1" vertex="1" value="兼容旧 is_start / is_end 首尾标记；独立单轮不要求提供多轮时间窗。" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;fontColor=#475569;fontSize=13;spacing=0;">
+          <mxGeometry x="87" y="363" width="1400" height="20" as="geometry" />
+        </mxCell>
+        <mxCell id="stages" parent="1" vertex="1" value="" style="rounded=1;arcSize=8;fillColor=#FFF7ED;strokeColor=#FDBA74;opacity=100;pointerEvents=0;">
+          <mxGeometry x="60" y="431" width="1480" height="250" as="geometry" />
+        </mxCell>
+        <mxCell id="stages_label" parent="1" vertex="1" value="02  执行流水线与共享资源" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;fontColor=#9A3412;fontSize=17;fontStyle=1;spacing=0;">
+          <mxGeometry x="78" y="440" width="1444" height="32" as="geometry" />
+        </mxCell>
+        <mxCell id="download" parent="1" vertex="1" value="&lt;b style=&quot;color:#9A3412;font-size:16px&quot;&gt;① 下载与校验&lt;/b&gt;&lt;div style=&quot;margin-top:6px;line-height:1.4&quot;&gt;默认每进程 10 路&lt;br&gt;本地录屏不下载&lt;/div&gt;" style="rounded=1;arcSize=12;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=8;fillColor=#FFFFFF;strokeColor=#FDBA74;fontColor=#334155;fontSize=14;">
+          <mxGeometry x="86" y="478" width="320" height="103" as="geometry" />
+        </mxCell>
+        <mxCell id="extract" parent="1" vertex="1" value="&lt;b style=&quot;color:#9A3412;font-size:16px&quot;&gt;② 抽帧或复用&lt;/b&gt;&lt;div style=&quot;margin-top:6px;line-height:1.4&quot;&gt;抽帧 0 表示每进程默认 12 槽&lt;br&gt;按任务轮转；多轮按时间窗取帧&lt;/div&gt;" style="rounded=1;arcSize=12;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=8;fillColor=#FFFFFF;strokeColor=#FDBA74;fontColor=#334155;fontSize=14;">
+          <mxGeometry x="454" y="478" width="320" height="103" as="geometry" />
+        </mxCell>
+        <mxCell id="handoff" parent="1" vertex="1" value="&lt;b style=&quot;color:#9A3412;font-size:16px&quot;&gt;③ 有界交接&lt;/b&gt;&lt;div style=&quot;margin-top:6px;line-height:1.4&quot;&gt;准备中和待评估共享容量&lt;br&gt;拿到模型槽后让下一题继续准备&lt;/div&gt;" style="rounded=1;arcSize=12;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=8;fillColor=#FFFFFF;strokeColor=#FDBA74;fontColor=#334155;fontSize=14;">
+          <mxGeometry x="822" y="478" width="320" height="103" as="geometry" />
+        </mxCell>
+        <mxCell id="model" parent="1" vertex="1" value="&lt;b style=&quot;color:#5B21B6;font-size:16px&quot;&gt;④ 模型评估&lt;/b&gt;&lt;div style=&quot;margin-top:6px;line-height:1.4&quot;&gt;默认每批最多 35 题进入模型阶段&lt;br&gt;服务级模型上限可配；请求速率另限&lt;/div&gt;" style="rounded=1;arcSize=12;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=8;fillColor=#FFFFFF;strokeColor=#C4B5FD;fontColor=#334155;fontSize=14;">
+          <mxGeometry x="1190" y="478" width="325" height="103" as="geometry" />
+        </mxCell>
+        <mxCell id="full" parent="1" vertex="1" value="&lt;b&gt;全流程&lt;/b&gt; · 有效帧自动复用，缺帧再准备" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;fontColor=#475569;fontSize=14;spacing=0;fontSize=14;fontColor=#7C2D12;">
+          <mxGeometry x="86" y="596" width="443" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="extract_only" parent="1" vertex="1" value="&lt;b&gt;只抽帧&lt;/b&gt; · 不调用裁判，不生成业务判定" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;fontColor=#475569;fontSize=14;spacing=0;fontSize=14;fontColor=#7C2D12;">
+          <mxGeometry x="557" y="596" width="443" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="evaluate_only" parent="1" vertex="1" value="&lt;b&gt;仅评估&lt;/b&gt; · 严格复用指定帧，缺帧不静默重抽" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;fontColor=#475569;fontSize=14;spacing=0;fontSize=14;fontColor=#7C2D12;">
+          <mxGeometry x="1028" y="596" width="490" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="versions" parent="1" vertex="1" value="" style="rounded=1;arcSize=8;fillColor=#F5F3FF;strokeColor=#C4B5FD;opacity=100;pointerEvents=0;">
+          <mxGeometry x="60" y="717" width="1480" height="147" as="geometry" />
+        </mxCell>
+        <mxCell id="versions_label" parent="1" vertex="1" value="03  版本与证据：同一任务可复现评估输入" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;fontColor=#475569;fontSize=14;spacing=0;fontColor=#5B21B6;fontSize=17;fontStyle=1;">
+          <mxGeometry x="78" y="726" width="1444" height="32" as="geometry" />
+        </mxCell>
+        <mxCell id="keyframe_version" parent="1" vertex="1" value="&lt;b style=&quot;color:#5B21B6;font-size:15px&quot;&gt;抽帧算法版本&lt;/b&gt;&lt;div style=&quot;margin-top:6px;line-height:1.4&quot;&gt;内置 v4.13（默认）、v3.2.0；算法和参数参与缓存键&lt;/div&gt;" style="rounded=1;arcSize=12;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=8;fillColor=#FFFFFF;strokeColor=#C4B5FD;fontColor=#334155;fontSize=13;">
+          <mxGeometry x="86" y="765" width="443" height="78" as="geometry" />
+        </mxCell>
+        <mxCell id="frame_set" parent="1" vertex="1" value="&lt;b style=&quot;color:#5B21B6;font-size:15px&quot;&gt;实际帧证据（frame_set_id）&lt;/b&gt;&lt;div style=&quot;margin-top:6px;line-height:1.4&quot;&gt;标识某次帧归档；复用时校验帧版本、顺序和内容&lt;/div&gt;" style="rounded=1;arcSize=12;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=8;fillColor=#FFFFFF;strokeColor=#C4B5FD;fontColor=#334155;fontSize=13;">
+          <mxGeometry x="557" y="765" width="443" height="78" as="geometry" />
+        </mxCell>
+        <mxCell id="standard_version" parent="1" vertex="1" value="&lt;b style=&quot;color:#5B21B6;font-size:15px&quot;&gt;任务类评估标准版本&lt;/b&gt;&lt;div style=&quot;margin-top:6px;line-height:1.4&quot;&gt;默认 operation-v1.0；新任务锁定标准，追加和原位重跑沿用&lt;/div&gt;" style="rounded=1;arcSize=12;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=8;fillColor=#FFFFFF;strokeColor=#C4B5FD;fontColor=#334155;fontSize=13;">
+          <mxGeometry x="1028" y="765" width="487" height="78" as="geometry" />
+        </mxCell>
+        <mxCell id="outputs" parent="1" vertex="1" value="" style="rounded=1;arcSize=8;fillColor=#F0FDF4;strokeColor=#86EFAC;opacity=100;pointerEvents=0;">
+          <mxGeometry x="60" y="899" width="1480" height="186" as="geometry" />
+        </mxCell>
+        <mxCell id="outputs_label" parent="1" vertex="1" value="04  结果与回溯：逐轮保留，统计不按会话合并" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;fontColor=#475569;fontSize=14;spacing=0;fontColor=#166534;fontSize=17;fontStyle=1;">
+          <mxGeometry x="78" y="908" width="1444" height="32" as="geometry" />
+        </mxCell>
+        <mxCell id="verdict" parent="1" vertex="1" value="&lt;b style=&quot;color:#166534;font-size:15px&quot;&gt;业务判定与复核&lt;/b&gt;&lt;div style=&quot;margin-top:6px;line-height:1.4&quot;&gt;原判保留在 judge_correctness&lt;br&gt;对外 ok / nok / no_support；原判 others 归 no_support&lt;/div&gt;" style="rounded=1;arcSize=12;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=8;fillColor=#FFFFFF;strokeColor=#86EFAC;fontColor=#334155;fontSize=13;">
+          <mxGeometry x="86" y="948" width="443" height="105" as="geometry" />
+        </mxCell>
+        <mxCell id="issues" parent="1" vertex="1" value="&lt;b style=&quot;color:#166534;font-size:15px&quot;&gt;问题、分数与统计&lt;/b&gt;&lt;div style=&quot;margin-top:6px;line-height:1.4&quot;&gt;issue_types 与 need_review_cate 分开&lt;br&gt;输出评分理由和卡片信息；OK/NOK 率按 ok+nok&lt;/div&gt;" style="rounded=1;arcSize=12;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=8;fillColor=#FFFFFF;strokeColor=#86EFAC;fontColor=#334155;fontSize=13;">
+          <mxGeometry x="557" y="948" width="443" height="105" as="geometry" />
+        </mxCell>
+        <mxCell id="history" parent="1" vertex="1" value="&lt;b style=&quot;color:#166534;font-size:15px&quot;&gt;历史与结果交付&lt;/b&gt;&lt;div style=&quot;margin-top:6px;line-height:1.4&quot;&gt;技术失败单列，不计作 nok；支持单题重跑&lt;br&gt;保存实际起止时刻、抽帧/标准版本、原始字段与证据&lt;/div&gt;" style="rounded=1;arcSize=12;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=8;fillColor=#FFFFFF;strokeColor=#86EFAC;fontColor=#334155;fontSize=13;">
+          <mxGeometry x="1028" y="948" width="487" height="105" as="geometry" />
+        </mxCell>
+        <mxCell id="detail_footer" parent="1" vertex="1" value="说明：版本记录缺失的旧历史不推断版本；临时视频随题释放，已归档的帧与历史结果继续可查。" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;fontColor=#475569;fontSize=14;spacing=0;fontSize=12;">
+          <mxGeometry x="63" y="1101" width="1470" height="22" as="geometry" />
+        </mxCell>
+        <mxCell id="e_raw_single" parent="1" edge="1" source="raw" target="single" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#3B82F6;strokeWidth=2;exitX=1;exitY=0.5;entryX=0;entryY=0.5;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="474" y="291" />
+              <mxPoint x="474" y="230" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_raw_rounds" parent="1" edge="1" source="raw" target="rounds" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#3B82F6;strokeWidth=2;exitX=1;exitY=0.5;entryX=0;entryY=0.5;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="474" y="291" />
+              <mxPoint x="474" y="319" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_single_work" parent="1" edge="1" source="single" target="work" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#3B82F6;strokeWidth=2;exitX=1;exitY=0.5;entryX=0;entryY=0.5;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1037" y="230" />
+              <mxPoint x="1037" y="291" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_rounds_work" parent="1" edge="1" source="rounds" target="work" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#3B82F6;strokeWidth=2;exitX=1;exitY=0.5;entryX=0;entryY=0.5;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1037" y="319" />
+              <mxPoint x="1037" y="291" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_dl_extract" parent="1" edge="1" source="download" target="extract" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#C2410C;strokeWidth=2;exitX=1;exitY=0.5;entryX=0;entryY=0.5;">
+          <mxGeometry relative="1" as="geometry"></mxGeometry>
+        </mxCell>
+        <mxCell id="e_extract_handoff" parent="1" edge="1" source="extract" target="handoff" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#C2410C;strokeWidth=2;exitX=1;exitY=0.5;entryX=0;entryY=0.5;">
+          <mxGeometry relative="1" as="geometry"></mxGeometry>
+        </mxCell>
+        <mxCell id="e_handoff_model" parent="1" edge="1" source="handoff" target="model" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#7C3AED;strokeWidth=2;exitX=1;exitY=0.5;entryX=0;entryY=0.5;">
+          <mxGeometry relative="1" as="geometry"></mxGeometry>
+        </mxCell>
+        <mxCell id="e_work_download" parent="1" edge="1" source="work" target="download" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#C2410C;strokeWidth=2;exitX=0.5;exitY=1;entryX=0.89;entryY=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1297" y="414" />
+              <mxPoint x="371" y="414" />
+            </Array>
+          </mxGeometry>
         </mxCell>
       </root>
     </mxGraphModel>
