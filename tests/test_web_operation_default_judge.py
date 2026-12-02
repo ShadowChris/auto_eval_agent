@@ -5,26 +5,27 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_web_exposes_operation_and_comparison_modules() -> None:
+def test_web_groups_operation_features_separately_from_single_qa() -> None:
     app_js = (PROJECT_ROOT / "src/auto_eval/web/static/app.js").read_text(encoding="utf-8")
+    index_html = (PROJECT_ROOT / "src/auto_eval/web/static/index.html").read_text(encoding="utf-8")
 
-    visible_modes = re.search(
-        r"const modes = \[(.*?)\n    \];",
+    operation_pages = re.search(
+        r"const operationPages = \[(.*?)\n    \];",
         app_js,
         flags=re.DOTALL,
     )
-    assert visible_modes is not None
-    assert 'key: "operation"' in visible_modes.group(1)
-    assert 'key: "comparison"' in visible_modes.group(1)
-    assert 'key: "operation_multi_group"' not in visible_modes.group(1)
-    assert 'key: "single"' not in visible_modes.group(1)
-    assert 'key: "compare"' not in visible_modes.group(1)
-    assert 'key: "online"' not in visible_modes.group(1)
-    assert 'key: "process"' not in visible_modes.group(1)
-    assert 'key: "rich_content"' not in visible_modes.group(1)
-    assert 'key: "rich_content_quality"' not in visible_modes.group(1)
+    assert operation_pages is not None
+    assert re.findall(r'key: "([^"]+)"', operation_pages.group(1)) == [
+        "evaluation", "comparison", "operation-versions", "knowledge",
+    ]
+    assert """@click="openEvaluationPage('operation')">任务类""" in index_html
+    assert """@click="openEvaluationPage('single')">垂域问答类""" in index_html
+    assert "v-show=\"workspacePage!=='single'\" class=\"operation-tabs\"" in index_html
+    assert "v-if=\"workspacePage==='evaluation'\" class=\"history-comparison-toolbar\"" in index_html
+    assert "if (scrollToResults) workspacePage.value = evaluationPageForMode(mode.value);" in app_js
+    assert 'const workspacePage = ref("evaluation");' in app_js
     assert 'const mode = ref("operation");' in app_js
-    # 隐藏入口不影响旧历史任务的中文模式名称。
+    # 模式标签也用于历史记录。
     assert 'single: "垂域问答类"' in app_js
     assert 'rich_content: "垂域视觉评测"' in app_js
 

@@ -202,6 +202,7 @@ class JudgeClient:
         search_topk: int = 3,
         max_rounds: int = 12,
         trace_path: str | None = None,
+        search_override: Callable[[str], list[str]] | None = None,
     ):
         if not cfg.base_url:
             raise ValueError(f"裁判[{cfg.name}] 缺少 base_url")
@@ -242,6 +243,7 @@ class JudgeClient:
             fetch_enabled=getattr(cfg, "enable_fetch", True),
             calculate_enabled=getattr(cfg, "enable_calculate", True),
             python_enabled=getattr(cfg, "enable_python", False),
+            search_override=search_override,
         )
         self.has_tools = bool(self.tool_defs)
 

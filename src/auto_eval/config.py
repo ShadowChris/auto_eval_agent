@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Callable, Literal
 
 import yaml
 from pydantic import BaseModel, Field, model_validator
@@ -113,6 +113,7 @@ class EvalOptions(BaseModel):
     classify_model: str | None = None  # 轻量垂域分类专用模型（不填则用裁判自己的 model）
     classify_base_url: str | None = None  # 分类专用 base_url（不填则复用第一个裁判的）
     classify_api_key_env: str | None = None  # 分类专用 api_key 环境变量名（不填则复用第一个裁判的）
+    _managed_search: Callable[[str], list[str]] | None = None  # Web 批次专用，不写入序列化配置
 
     def effective_providers(self) -> list[str]:
         """合并 search_providers + search_provider（后者可为 str 或 list），去重保序。"""

@@ -29,10 +29,14 @@ def persona_text(persona: str | None) -> str:
 def resolve_prompt_context(
     context: str | None,
     evaluation_time: datetime | None = None,
+    *,
+    fallback_to_evaluation_time: bool = True,
 ) -> str:
     """返回裁判实际使用的可信背景，不改写评测样本本身。"""
     if context and context.strip():
         return context.strip()
+    if not fallback_to_evaluation_time:
+        return ""
     now = evaluation_time or datetime.now().astimezone()
     if now.tzinfo is None:
         now = now.astimezone()
