@@ -218,6 +218,8 @@ class RubricJudge:
         expert_knowledge=None,
         operation_templates: dict | None = None,
         enable_classify: bool = True,
+        *,
+        fallback_to_evaluation_time: bool = True,
     ):
         self.client = client
         self.dims = dims
@@ -225,6 +227,7 @@ class RubricJudge:
         self.skill_router = skill_router
         self.enable_classify = enable_classify
         self.evaluation_time = evaluation_time
+        self.fallback_to_evaluation_time = fallback_to_evaluation_time
         self.expert_knowledge = expert_knowledge
         self.operation_templates = {
             "OPERATION_SYSTEM": OPERATION_SYSTEM,
@@ -357,11 +360,14 @@ class RubricJudge:
                     eval_mode: str = "result", process_dims=None, competitor: str | None = None,
                     stream_callback=None) -> SingleScore | OperationSingleScore:
         # 操控类只使用样本显式提供的背景，避免把评测时间误当成录屏执行时间。
-        # 其他模式仍保留当前时间兜底，用于时效性事实判断。
+        # 文本问答回放不能把评估时间当成用户提问时间。
         prompt_context = (
             (item.context or "").strip()
             if eval_mode == "operation"
-            else resolve_prompt_context(item.context, self.evaluation_time)
+            else resolve_prompt_context(
+                item.context, self.evaluation_time,
+                fallback_to_evaluation_time=self.fallback_to_evaluation_time,
+            )
         )
         # 重新开启时，上次主动跳过不阻止当前裁判的兜底分类。
         if self.enable_classify and item.metadata.get("category_source") == "classification_disabled":

@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import json
 import math
+import re
+from datetime import datetime
 from numbers import Real
 from typing import Literal
 
@@ -35,6 +37,19 @@ Mode = Literal[
     "rich_content_quality",
 ]
 _CONTEXT_PREFIX = "@context:"
+_QA_TIME_FORMAT = re.compile(
+    r"(?P<date>[0-9]{4}[-/][0-9]{2}[-/][0-9]{2})[T ]"
+    r"(?P<clock>[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?P<fraction>\.[0-9]{1,6})?)?)"
+    r"(?P<zone>Z|[+-][0-9]{2}:?[0-9]{2})?"
+)
+_QA_TIME_CONTEXT = re.compile(
+    r"(?:^|[；;，,\n])\s*(?:交互发生时间|这个数据的产生时间|当前时间|提问时间|开始时间节点)"
+    r"\s*(?:[:：]\s*[^\s；;，,]|(?=[0-9]))"
+)
+_QA_LOCATION_LABELS = r"(?:交互发生位置|用户所在位置信息|位置信息|定位信息|当前位置|地点)"
+_QA_LOCATION_CONTEXT = re.compile(rf"(?:^|[；;，,\n])\s*{_QA_LOCATION_LABELS}(?:\s*[:：])?\s*[^\s；;，,：:]")
+_QA_LOCATION_PREFIX = re.compile(rf"^{_QA_LOCATION_LABELS}\s*[:：]\s*")
+_EMPTY_BACKGROUND = {"", "nan", "none", "null", "n/a", "error"}
 
 
 def _json_safe_source(value):
@@ -56,6 +71,80 @@ def _source_data_with_flat_metadata(obj: dict) -> dict:
         for key, value in metadata.items():
             source.setdefault(str(key), value)
     return source
+
+
+def _qa_interaction_time(value: object) -> str:
+    match = _QA_TIME_FORMAT.fullmatch(value.strip()) if isinstance(value, str) else None
+    if match is None:
+        return ""
+    # Require an actual date and time; never infer a date, offset, or epoch unit.
+    date = match["date"].replace("/", "-")
+    clock = match["clock"]
+    if fraction := match["fraction"]:
+        clock += "0" * (7 - len(fraction))
+    zone = match["zone"] or ""
+    if zone == "Z":
+        zone = "+00:00"
+    elif len(zone) == 5:
+        zone = zone[:3] + ":" + zone[3:]
+    if zone and int(zone[-2:]) >= 60:
+        return ""
+    try:
+        timestamp = datetime.fromisoformat(f"{date}T{clock}{zone}")
+    except ValueError:
+        return ""
+    return timestamp.isoformat(sep=" ", timespec="minutes" if len(clock) == 5 else "auto")
+
+
+def _qa_context(obj: dict) -> str:
+    explicit = obj.get("context")
+    if explicit is not None and not isinstance(explicit, str):
+        raise ValueError("context 必须是字符串")
+    explicit = (explicit or "").strip()
+    parts = [explicit] if explicit else []
+    if not _QA_TIME_CONTEXT.search(explicit):
+        timestamp = _qa_interaction_time(obj.get("开始时间节点"))
+        if timestamp:
+            parts.append(f"交互发生时间：{timestamp}")
+    if not _QA_LOCATION_CONTEXT.search(explicit):
+        for field in ("位置信息", "定位信息", "当前位置"):
+            value = obj.get(field)
+            if isinstance(value, str):
+                location = _QA_LOCATION_PREFIX.sub("", value.strip()).strip()
+                if location.lower() not in _EMPTY_BACKGROUND:
+                    parts.append(f"交互发生位置：{location}")
+                    break
+    return "；".join(parts)
+
+
+def normalize_single_item(obj: dict) -> dict:
+    """Normalize Web QA fields for both JSONL and direct API submissions."""
+    item = dict(obj)
+    query = obj.get("query")
+    if query is None or (isinstance(query, str) and not query.strip()):
+        query = obj.get("question")
+    if not isinstance(query, str) or not query.strip():
+        raise ValueError("缺少 query（或 question）")
+    item["query"] = query.strip()
+    for field in ("answer", "回复内容", "answer_text"):
+        value = obj.get(field)
+        if value is None:
+            continue
+        if not isinstance(value, str):
+            raise ValueError(f"{field} 必须是字符串")
+        if value.strip():
+            item["answer"] = value
+            break
+    else:
+        raise ValueError("single 模式缺少 answer（或回复内容）")
+    context = _qa_context(obj)
+    if context:
+        item["context"] = context
+    else:
+        item.pop("context", None)
+    if not isinstance(item.get("source_data"), dict):
+        item["source_data"] = _source_data_with_flat_metadata(obj)
+    return item
 
 
 def _extract_text_context(parts: list[str]) -> tuple[list[str], str | None]:
@@ -224,6 +313,15 @@ def _parse_jsonl_rows(content: str, mode: Mode) -> tuple[list[dict], list[str]]:
         if not isinstance(obj, dict):
             errors.append(f"第 {ln} 行必须是 JSON 对象")
             continue
+        if mode == "single":
+            try:
+                normalized = normalize_single_item(obj)
+            except ValueError as exc:
+                errors.append(f"第 {ln} 行 {exc}")
+                continue
+            keys = ("query", "answer", "context", "competitor", "reference", "category", "source_data")
+            items.append({key: normalized[key] for key in keys if normalized.get(key)})
+            continue
         q = obj.get("question") or obj.get("query")
         if not isinstance(q, str) or not q.strip():
             errors.append(f"第 {ln} 行缺少 question")
@@ -235,15 +333,7 @@ def _parse_jsonl_rows(content: str, mode: Mode) -> tuple[list[dict], list[str]]:
             continue
         if context and context.strip():
             item["context"] = context.strip()
-        if mode == "single":
-            a = obj.get("answer")
-            if a is None:
-                errors.append(f"第 {ln} 行 single 模式缺少 answer")
-                continue
-            item["answer"] = a
-            if obj.get("competitor"):
-                item["competitor"] = obj["competitor"]
-        elif mode == "compare":
+        if mode == "compare":
             aa = obj.get("answer_a") or obj.get("answerA")
             ab = obj.get("answer_b") or obj.get("answerB")
             if aa is None or ab is None:

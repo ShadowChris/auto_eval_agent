@@ -31,9 +31,10 @@ _VALID = {"right", "wrong", "partial", "unclear"}
 
 class Arbitrator:
     def __init__(self, client: JudgeClient, evaluation_time: datetime | None = None,
-                 expert_knowledge=None):
+                 expert_knowledge=None, *, fallback_to_evaluation_time: bool = True):
         self.client = client
         self.evaluation_time = evaluation_time
+        self.fallback_to_evaluation_time = fallback_to_evaluation_time
         self.expert_knowledge = expert_knowledge
 
     async def arbitrate(
@@ -71,7 +72,10 @@ class Arbitrator:
         ]
         user = ARBITRATOR_USER.render(
             question=item.question,
-            context=resolve_prompt_context(item.context, self.evaluation_time),
+            context=resolve_prompt_context(
+                item.context, self.evaluation_time,
+                fallback_to_evaluation_time=self.fallback_to_evaluation_time,
+            ),
             answer=answer,
             judges=judges_summary,
             operation_mode=operation_mode,

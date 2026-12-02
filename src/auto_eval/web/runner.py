@@ -319,6 +319,7 @@ async def run_rerun(
         "base_status": base_status,
         "started_at": started_at,
         "judge_backend": dict(pending_attempt.get("judge_backend") or {}),
+        **({"search_backend": pending_attempt["search_backend"]} if "search_backend" in pending_attempt else {}),
         "request_rate_limit": dict(
             pending_attempt.get("request_rate_limit") or {}
         ),
@@ -639,8 +640,10 @@ async def _run(
         evaluation_timestamp or task.options.get("evaluation_timestamp") or task.created_at
     ).astimezone()
     _providers = cfg.eval_options.effective_providers()
+    search_override = cfg.eval_options._managed_search if task.mode == "single" else None
+    search_kwargs = {"search_override": search_override} if search_override is not None else {}
     clients = [
-        JudgeClient(j, _providers, cfg.eval_options.search_topk)
+        JudgeClient(j, _providers, cfg.eval_options.search_topk, **search_kwargs)
         for j in judges_cfg
     ]
     skill_router = SkillRouter(cfg.domain_skills) if cfg.domain_skills else None
@@ -654,6 +657,7 @@ async def _run(
             expert_knowledge=operation_knowledge,
             operation_templates=(snapshot or {}).get("templates"),
             enable_classify=cfg.eval_options.enable_classify,
+            fallback_to_evaluation_time=task.mode != "single",
         )
         for c in clients
     ]
@@ -698,6 +702,7 @@ async def _run(
             clients[0],
             evaluation_time=evaluation_time,
             expert_knowledge=operation_knowledge,
+            fallback_to_evaluation_time=task.mode != "single",
         )
         if len(judges_cfg) >= 2
         else None
