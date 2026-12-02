@@ -793,8 +793,9 @@ def _build_union_rows(batches: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "has_baseline": True,
             "group_rows": {baseline["task_id"]: _row_export(row)},
             "source_rows": {baseline["task_id"]: row},
+            "source_orders": {baseline["task_id"]: position},
         }
-        for row in baseline_rows
+        for position, row in enumerate(baseline_rows)
     ]
     for target in batches[1:]:
         target_rows = list(target.get("rows") or [])
@@ -808,6 +809,7 @@ def _build_union_rows(batches: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 target_rows[target_index]
             )
             entries[baseline_index]["source_rows"][target["task_id"]] = target_rows[target_index]
+            entries[baseline_index]["source_orders"][target["task_id"]] = target_index
         for index, row in enumerate(target_rows):
             if index in matched_target:
                 continue
@@ -819,10 +821,12 @@ def _build_union_rows(batches: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     "has_baseline": False,
                     "group_rows": {},
                     "source_rows": {},
+                    "source_orders": {},
                 }
                 entries.append(entry)
             entry["group_rows"][target["task_id"]] = _row_export(row)
             entry["source_rows"][target["task_id"]] = row
+            entry["source_orders"][target["task_id"]] = index
     group_count = len(batches)
     group_labels = {batch["task_id"]: batch["group_label"] for batch in batches}
     rows = []
@@ -833,7 +837,22 @@ def _build_union_rows(batches: list[dict[str, Any]]) -> list[dict[str, Any]]:
         source_data.setdefault("id", _row_item_id(representative))
         source_data.setdefault("query", representative.get("query") or "")
         differences = []
+        group_sources = {}
         for task_id, row in entry["source_rows"].items():
+            original = dict(comparison_source_data(row))
+            original.setdefault("id", _row_item_id(row))
+            original.setdefault("query", row.get("query") or "")
+            order = entry["source_orders"][task_id]
+            try:
+                source_position = int(row.get("position", order))
+            except (TypeError, ValueError):
+                source_position = order
+            group_sources[task_id] = {
+                "source_order": order,
+                "dataset_sequence": (source_position if source_position >= 0 else order) + 1,
+                "source_data": original,
+                "dataset_detail": row.get("dataset_detail") or {},
+            }
             fields = shared_input_differences(representative, row)
             if fields:
                 differences.append(f"{group_labels[task_id]}：{'、'.join(fields)}")
@@ -843,6 +862,7 @@ def _build_union_rows(batches: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "present_group_count": len(entry["group_rows"]),
             "all_groups_present": len(entry["group_rows"]) == group_count,
             "group_rows": entry["group_rows"],
+            "group_sources": group_sources,
             "source_task_id": source_task_id,
             "source_data": source_data,
             "input_mismatches": differences,

@@ -362,12 +362,57 @@ def test_operation_export_preserves_both_ids(
     assert jsonl_row["metadata"]["id"] == metadata_id
 
 
+def test_task_time_bounds_survive_single_and_native_comparison_exports(tmp_path: Path, monkeypatch) -> None:
+    openpyxl = pytest.importorskip("openpyxl")
+    from auto_eval.analysis.operation_comparison import compare_operation_batches
+
+    snapshot = _snapshot(tmp_path)
+    monkeypatch.setattr(history, "PROJECT_ROOT", tmp_path)
+    snapshot["items"][0]["source_data"].update({"task_start_time": 0, "task_end_time": 3.25})
+    snapshot["items"][0]["task_start_time"] = 1  # Export the original input, not adjusted runtime values.
+    snapshot["items"][1].update({"task_start_time": 1.5, "task_end_time": 2.75})
+    rows = history.export_rows(snapshot)["评估结果"]
+    assert [(row["task_start_time"], row["task_end_time"]) for row in rows] == [
+        (0, 3.25), (1.5, 2.75), ("", ""),
+    ]
+
+    workbook = openpyxl.load_workbook(BytesIO(history.build_xlsx(snapshot)), data_only=True)
+    sheet = workbook["评估结果"]
+    headers = [cell.value for cell in sheet[1]]
+    start = headers.index("task_start_time") + 1
+    end = headers.index("task_end_time") + 1
+    assert sheet.cell(2, start).value == 0
+    assert sheet.cell(2, start).data_type == "n"
+    assert sheet.cell(2, end).value == 3.25
+    assert sheet.cell(3, start).value == 1.5
+    assert sheet.cell(4, start).value in (None, "")
+
+    batches = [history.operation_comparison_batch(snapshot, include_source_data=True), history.operation_comparison_batch({**snapshot, "task_id": "task-2"}, include_source_data=True)]
+    payload = compare_operation_batches(batches, baseline_task_id=snapshot["task_id"], include_union_rows=True)
+    comparison = openpyxl.load_workbook(BytesIO(history.build_operation_comparison_xlsx(payload)), data_only=True)
+    sheet = comparison["逐题横向对比"]
+    headers = [cell.value for cell in sheet[2]]
+    for field, expected in (("task_start_time", 0), ("task_end_time", 3.25)):
+        columns = [index + 1 for index, header in enumerate(headers) if header == field]
+        assert len(columns) == 2
+        assert [sheet.cell(3, column).value for column in columns] == [expected, expected]
+    for name in ("数据集明细_对照组", "数据集明细_实验组A"):
+        detail = comparison[name]
+        headers = [cell.value for cell in detail[2]]
+        row = dict(zip(headers, [cell.value for cell in detail[3]]))
+        assert row["custom_field"] == "kept"
+        assert row["抽帧目录项目相对路径"] == "runs/videos/imported/session/001_op_1"
+        assert row["数据版本"] == 1
+        assert row["task_start_time"] == 0
+
+
 def test_operation_xlsx_keeps_both_ids_and_comparison_reimport(tmp_path: Path) -> None:
     openpyxl = pytest.importorskip("openpyxl")
     from auto_eval.web.operation_comparison_import import import_operation_comparison_file
 
     snapshot = _snapshot(tmp_path)
     snapshot["items"][0]["source_data"]["metadata"] = {"id": "business-001"}
+    snapshot["items"][0]["source_data"].update({"task_start_time": 0, "task_end_time": 3.25})
     content = history.build_xlsx(snapshot)
     workbook = openpyxl.load_workbook(BytesIO(content), data_only=True)
     for name in ("评估结果", "数据集明细"):
@@ -381,6 +426,8 @@ def test_operation_xlsx_keeps_both_ids_and_comparison_reimport(tmp_path: Path) -
     imported = import_operation_comparison_file("results.xlsx", content)
     assert imported["rows"][0]["id"] == "op_1"
     assert imported["rows"][0]["export"]["metadata.id"] == "business-001"
+    assert imported["rows"][0]["export"]["task_start_time"] == 0
+    assert imported["rows"][0]["export"]["task_end_time"] == 3.25
 
 
 def test_operation_xlsx_contains_two_statistics_tables(tmp_path: Path) -> None:
