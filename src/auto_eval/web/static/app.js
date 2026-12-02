@@ -109,7 +109,12 @@ createApp({
   },
   setup() {
     const workspacePage = ref("evaluation");
-    const taskModule = ref("operation");
+    const operationPages = [
+      { key: "evaluation", label: "评估任务" },
+      { key: "comparison", label: "对比分析" },
+      { key: "operation-versions", label: "版本管理" },
+      { key: "knowledge", label: "专家经验" },
+    ];
     const modeLabels = {
       single: "垂域问答类",
       compare: "两回答对比",
@@ -120,11 +125,6 @@ createApp({
       rich_content: "垂域视觉评测",
       rich_content_quality: "垂域视觉综合评测",
     };
-    // 评估任务内只展示普通任务类与对比分析；多组 Beta 及其他模式仍保留后端和历史兼容能力。
-    const modes = [
-      { key: "operation", label: "任务类（录屏）" },
-      { key: "comparison", label: "任务类对比分析" },
-    ];
     function modeLabel(key) {
       return modeLabels[key] || key;
     }
@@ -134,6 +134,14 @@ createApp({
         : modeLabel(item?.mode);
     }
     const mode = ref("operation");
+    const searchProviders = ref([]);
+    const selectedSearchProviderId = ref("");
+    const searchManagerOpen = ref(false);
+    const searchProviderBusy = ref(false);
+    const searchProviderMessage = ref("");
+    const searchProviderError = ref(false);
+    const searchProviderForm = ref(emptySearchProviderForm());
+    const enabledSearchProviders = computed(() => searchProviders.value.filter(provider => provider.enabled));
     const isMultiGroupMode = computed(() => mode.value === "operation_multi_group");
     const isVideoMode = computed(() => ["operation", "operation_multi_group", "rich_content", "rich_content_quality"].includes(mode.value));
     const text = ref("");
@@ -445,7 +453,7 @@ createApp({
     const formatHint = computed(
       () =>
         ({
-          single: "每行一题：query [||| @context: 背景] ||| answer [||| competitor] [||| reference]   （context 可选且视为可信前提）",
+          single: "每行一题：query [||| @context: 背景] ||| answer [||| competitor] [||| reference]。上传 JSONL 时，支持「回复内容」补充回答，以及「开始时间节点」「位置信息」补充背景。",
           compare: "每行一题：query [||| @context: 背景] ||| answerA ||| answerB [||| reference]",
           online: "每行一题：query [||| @context: 背景] [||| reference]   （后端现场调模型生成回答，再盲评）",
           process: "每行一题：query [||| @context: 背景] ||| answer ||| trace [||| reference]",
@@ -1632,6 +1640,7 @@ createApp({
       previewPage.value = 1;
       progressPage.value = 1;
       errors.value = [];
+      text.value = "";
       fileText.value = "";
       isJsonl.value = false;
       datasetName.value = "";
@@ -1655,16 +1664,20 @@ createApp({
       }
     }
 
-    function switchTaskModule(key) {
-      workspacePage.value = "evaluation";
-      taskModule.value = key;
-      if (key === "operation" && mode.value !== "operation") {
-        switchMode("operation");
-      }
-      if (key === "comparison") {
-        if (!historyItems.value.length) loadHistory();
-        loadComparisonUploads();
-      }
+    function evaluationPageForMode(key) {
+      return key === "single" ? "single" : "evaluation";
+    }
+
+    function openEvaluationPage(key) {
+      if (key === "single" || mode.value === "single") switchMode(key);
+      workspacePage.value = evaluationPageForMode(key);
+    }
+
+    function openOperationPage(page) {
+      if (page === "comparison") return openComparisonPage();
+      if (page === "operation-versions") return openOperationVersions();
+      if (page === "knowledge") return openKnowledgePage();
+      openEvaluationPage("operation");
     }
 
     function onFile(e) {
@@ -2258,6 +2271,9 @@ createApp({
               provider_id: selectedProviderId.value,
               model: selectedProviderModel.value,
             },
+          } : {}),
+          ...(mode.value === "single" && selectedSearchProviderId.value ? {
+            search_provider_id: selectedSearchProviderId.value,
           } : {}),
           concurrency: concurrency.value,
           ...(["operation", "operation_multi_group"].includes(mode.value) ? { execution_mode: executionMode.value } : {}),
@@ -3200,8 +3216,7 @@ createApp({
     }
 
     async function openComparisonPage() {
-      workspacePage.value = "evaluation";
-      taskModule.value = "comparison";
+      workspacePage.value = "comparison";
       if (!historyItems.value.length) await loadHistory();
       await loadComparisonUploads();
     }
@@ -3667,6 +3682,7 @@ createApp({
         mode.value = d.mode === "operation" && d.options?.operation_layout === "multi_group"
           ? "operation_multi_group"
           : (d.mode || mode.value);
+        if (scrollToResults) workspacePage.value = evaluationPageForMode(mode.value);
         datasetName.value = d.dataset_name || "";
         items.value = d.items || [];
         results.value = d.results || [];
@@ -3711,6 +3727,7 @@ createApp({
         barChartRefs.value = [];
         const options = d.options || {};
         loadedTaskOptions.value = options;
+        if (mode.value === "single") selectedSearchProviderId.value = options.search_provider_id || "";
         forkKeyframeVersion.value = options.keyframe_version || "";
         forkStandardVersion.value = options.standard_version || "";
         executionMode.value = options.execution_mode || "full";
@@ -3983,6 +4000,7 @@ createApp({
             item_indices: indices,
             judge_backend: rerunBackend,
             request_rate_limit: requestRateLimit,
+            ...(mode.value === "single" ? { search_provider_id: selectedSearchProviderId.value } : {}),
           }),
         });
       } catch (error) {
@@ -4024,6 +4042,102 @@ createApp({
       const index = Number(result?.index);
       if (Number.isInteger(index) && index >= 0) startRerun([index]);
     }
+
+    function emptySearchProviderForm() {
+      return { id: "", name: "", kind: "tavily", api_key: "", priority: 100, enabled: true };
+    }
+
+    async function searchProviderRequest(path = "", method = "GET", payload) {
+      const response = await fetch("/api/search-providers" + path, {
+        method,
+        ...(payload ? {
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        } : {}),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(providerApiErrorText(data, "HTTP " + response.status));
+      return data;
+    }
+
+    async function runSearchProviderAction(action) {
+      searchProviderBusy.value = true;
+      searchProviderMessage.value = "";
+      searchProviderError.value = false;
+      try {
+        await action();
+      } catch (error) {
+        searchProviderError.value = true;
+        searchProviderMessage.value = error.message;
+      } finally {
+        searchProviderBusy.value = false;
+      }
+    }
+
+    async function refreshSearchProviders() {
+      searchProviders.value = (await searchProviderRequest()).items || [];
+    }
+
+    function editSearchProvider(provider) {
+      searchProviderForm.value = provider ? {
+        ...emptySearchProviderForm(),
+        id: provider.id,
+        name: provider.name,
+        kind: provider.kind,
+        priority: provider.priority,
+        enabled: provider.enabled,
+      } : emptySearchProviderForm();
+    }
+
+    async function saveSearchProvider() {
+      const { id, ...payload } = searchProviderForm.value;
+      await runSearchProviderAction(async () => {
+        await searchProviderRequest(id ? "/" + encodeURIComponent(id) : "", id ? "PUT" : "POST", payload);
+        editSearchProvider();
+        await refreshSearchProviders();
+        searchProviderMessage.value = "已保存，下次启动评估时生效。";
+      });
+    }
+
+    async function deleteSearchProvider(provider) {
+      if (!confirm("确定删除搜索服务「" + provider.name + "」？")) return;
+      await runSearchProviderAction(async () => {
+        await searchProviderRequest("/" + encodeURIComponent(provider.id), "DELETE");
+        if (selectedSearchProviderId.value === provider.id) selectedSearchProviderId.value = "";
+        if (searchProviderForm.value.id === provider.id) editSearchProvider();
+        await refreshSearchProviders();
+        searchProviderMessage.value = "搜索服务已删除。";
+      });
+    }
+
+    async function runSearchProviderTest(path, payload) {
+      await runSearchProviderAction(async () => {
+        searchProviderMessage.value = "正在测试 Tavily 连通性…";
+        const data = await searchProviderRequest(path, "POST", payload);
+        const result = data.count ? data.count + " 条结果" : "未返回搜索结果";
+        searchProviderMessage.value = "连接成功：" + result + " · " + data.elapsed_ms + " ms";
+      });
+    }
+
+    function testSearchProvider(provider) {
+      return runSearchProviderTest("/" + encodeURIComponent(provider.id) + "/test");
+    }
+
+    function testSearchProviderDraft() {
+      const { id, api_key } = searchProviderForm.value;
+      return runSearchProviderTest("/test", { provider_id: id, api_key });
+    }
+
+    watch(mode, current => {
+      if (current === "single") runSearchProviderAction(refreshSearchProviders);
+      else {
+        searchManagerOpen.value = false;
+        editSearchProvider();
+      }
+    });
+    watch(searchManagerOpen, open => {
+      if (!open) editSearchProvider();
+    });
 
     async function loadProviders(applySavedDefault = false) {
       try {
@@ -4429,8 +4543,8 @@ createApp({
     });
 
     return {
-      workspacePage, taskModule,
-      modes, mode, modeLabel, historyModeLabel, switchTaskModule, isVideoMode, isMultiGroupMode, text, items, errors, judges, visibleJudges, models, selectedJudges, visualJudge, selectedModel, datasetName,
+      workspacePage, operationPages, openEvaluationPage, openOperationPage,
+      mode, modeLabel, historyModeLabel, isVideoMode, isMultiGroupMode, text, items, errors, judges, visibleJudges, models, selectedJudges, visualJudge, selectedModel, datasetName,
       llmProviders, selectedProviderId, selectedProviderModel, selectedProvider,
       defaultProviderBackend, providerDefaultBusy, selectedProviderIsDefault,
       defaultJudgeBaseUrl, defaultJudgeModel,
@@ -4438,6 +4552,9 @@ createApp({
       providerMessage, providerError, onProviderChange, loadProviders, newProvider,
       editProvider, saveProvider, deleteProvider, testProvider,
       saveProviderDefault, clearProviderDefault,
+      searchProviders, enabledSearchProviders, selectedSearchProviderId, searchManagerOpen,
+      searchProviderBusy, searchProviderMessage, searchProviderError, searchProviderForm,
+      editSearchProvider, saveSearchProvider, deleteSearchProvider, testSearchProvider, testSearchProviderDraft,
       concurrency, rateLimitRequests, rateLimitWindowSeconds, evalTimeout,
       executionMode, versionBusy, versionName, versionScope, versionPanelOpen, versionMode,
       operationVersions, selectedKeyframeVersion, selectedStandardVersion, forkKeyframeVersion, forkStandardVersion,

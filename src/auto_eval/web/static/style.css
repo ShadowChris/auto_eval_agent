@@ -10,20 +10,20 @@ body {
 h1 { font-size: 22px; margin: 0 0 16px; color: #1e3a8a; }
 h1 small { font-size: 13px; color: #6b7280; font-weight: normal; }
 h2 { font-size: 16px; margin: 0 0 10px; color: #1e40af; }
-.workspace-tabs { display: flex; gap: 8px; margin-bottom: 16px; }
-.workspace-tabs button { padding: 8px 16px; }
+.workspace-tabs, .operation-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.workspace-tabs { padding-bottom: 12px; border-bottom: 1px solid #e5e7eb; }
+.workspace-tabs button { padding: 8px 16px; font-weight: 600; }
 .workspace-tabs button.active { background: #1e3a8a; color: #fff; border-color: #1e3a8a; }
 .workspace-tabs button.active:hover:not(:disabled) { background: #1e3a8a; }
 section {
   background: #fff; border: 1px solid #e5e7eb; border-radius: 10px;
   padding: 16px 18px; margin-bottom: 16px;
 }
-.tabs { display: flex; gap: 8px; margin-bottom: 16px; }
-.tabs button {
-  border: 1px solid #d1d5db; background: #fff; padding: 8px 16px;
-  border-radius: 8px; cursor: pointer; font-size: 14px;
+.operation-tabs button { padding: 6px 12px; }
+.operation-tabs button.active,
+.operation-tabs button.active:hover:not(:disabled) {
+  background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; font-weight: 600;
 }
-.tabs button.active { background: #2563eb; color: #fff; border-color: #2563eb; }
 .hint { color: #6b7280; font-size: 13px; margin: 0 0 8px; }
 textarea {
   width: 100%; font-family: Consolas, monospace; font-size: 13px;

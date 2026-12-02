@@ -37,24 +37,25 @@
 <div id="app">
   <h1>auto_eval 评估台 <small>批量输入 query · 批量输出评估结果</small></h1>
 
-  <div class="workspace-tabs">
-    <button :class="{active: workspacePage==='evaluation'}" @click="workspacePage='evaluation'">评估任务</button>
-    <button :class="{active: workspacePage==='operation-versions'}" @click="openOperationVersions">任务类版本管理</button>
-    <button :class="{active: workspacePage==='knowledge'}" @click="openKnowledgePage">任务类专家经验</button>
-  </div>
+  <nav class="workspace-tabs" aria-label="评测工作区">
+    <button type="button" :class="{active: workspacePage!=='single'}" :aria-pressed="workspacePage!=='single'" @click="openEvaluationPage('operation')">任务类</button>
+    <button type="button" :class="{active: workspacePage==='single'}" :aria-pressed="workspacePage==='single'" @click="openEvaluationPage('single')">垂域问答类</button>
+  </nav>
 
-  <div v-show="workspacePage==='evaluation'">
-    <div class="tabs">
-      <button v-for="m in modes" :class="{active: taskModule===m.key}" @click="switchTaskModule(m.key)">{{ m.label }}</button>
-    </div>
-  </div>
+  <nav v-show="workspacePage!=='single'" class="operation-tabs" aria-label="任务类功能">
+    <button
+      v-for="page in operationPages" :key="page.key" type="button"
+      :class="{active: workspacePage===page.key}" :aria-current="workspacePage===page.key ? 'page' : null"
+      @click="openOperationPage(page.key)"
+    >{{ page.label }}</button>
+  </nav>
 
-  <div v-show="workspacePage==='evaluation' && taskModule==='operation'">
+  <div v-show="workspacePage==='evaluation' || workspacePage==='single'">
 
   <details class="history-section">
-    <summary>历史记录（{{ historyTotal }}）<button @click.stop="loadHistory" :disabled="loadingHistory" style="margin-left:8px">刷新</button></summary>
+    <summary>历史记录 · 全部模式（{{ historyTotal }}）<button @click.stop="loadHistory" :disabled="loadingHistory" style="margin-left:8px">刷新</button></summary>
     <p class="hint">批跑由服务端持续执行，刷新页面后可从这里加载实时进度；服务进程重启或手动中断时会保留已完成的题目。</p>
-    <div class="history-comparison-toolbar">
+    <div v-if="workspacePage==='evaluation'" class="history-comparison-toolbar">
       <span>已选 {{ comparisonSelectedCount }}/5 个已完成任务类批次</span>
       <button class="primary" @click="openComparisonFromHistory" :disabled="!comparisonSelectedCount">
         加入对比分析
@@ -64,10 +65,10 @@
     </div>
     <div class="table-scroll" v-if="historyItems.length">
       <table class="grid history-table auto-table">
-        <thead><tr><th class="history-comparison-select">对比</th><th>时间</th><th>数据集</th><th>模式</th><th>Provider / 模型</th><th>抽帧 / 标准</th><th>状态</th><th class="history-progress-cell">进度</th><th class="history-duration-cell">耗时</th><th>预览</th><th>操作</th><th>批跑备注</th></tr></thead>
+        <thead><tr><th v-if="workspacePage==='evaluation'" class="history-comparison-select">对比</th><th>时间</th><th>数据集</th><th>模式</th><th>Provider / 模型</th><th>抽帧 / 标准</th><th>状态</th><th class="history-progress-cell">进度</th><th class="history-duration-cell">耗时</th><th>预览</th><th>操作</th><th>批跑备注</th></tr></thead>
         <tbody>
           <tr v-for="h in pagedHistoryItems" :key="h.task_id">
-            <td class="history-comparison-select">
+            <td v-if="workspacePage==='evaluation'" class="history-comparison-select">
               <input
                 type="checkbox"
                 :checked="isHistoryComparisonSelected(h.task_id)"
@@ -106,7 +107,7 @@
                 @click="loadHistoryTask(h.task_id)"
                 :disabled="loadingHistoryTaskId===h.task_id"
               >{{ loadingHistoryTaskId===h.task_id ? '加载中…' : '加载' }}</button>
-              <button v-if="canAppendHistoryItem(h)" @click="selectAppendTarget(h)">追加数据</button>
+              <button v-if="workspacePage==='evaluation' && canAppendHistoryItem(h)" @click="selectAppendTarget(h)">追加数据</button>
               <button v-if="isActiveHistoryStatus(h.status)" @click="cancelHistoryTask(h)" class="btn-warning">中断</button>
               <button @click="delHistory(h.task_id)" class="btn-danger" :disabled="isActiveHistoryStatus(h.status)">删除</button>
             </td>
@@ -619,10 +620,60 @@
       <p v-if="providerMessage" class="provider-message" :class="{err:providerError,ok:!providerError}">{{ providerMessage }}</p>
     </div>
     </template>
+    <template v-if="mode==='single'">
+      <div class="row">
+        <label>Tavily 检索：
+          <select v-model="selectedSearchProviderId" :disabled="searchProviderBusy">
+            <option value="">{{ enabledSearchProviders.length ? '自动（按优先级切换）' : '沿用服务端默认配置' }}</option>
+            <option v-for="provider in enabledSearchProviders" :key="provider.id" :value="provider.id">{{ provider.name }} · Tavily</option>
+            <option v-if="selectedSearchProviderId && !enabledSearchProviders.some(provider => provider.id === selectedSearchProviderId)"
+              :value="selectedSearchProviderId" disabled>原搜索服务不可用，请重新选择</option>
+          </select>
+        </label>
+        <button type="button" @click="searchManagerOpen=!searchManagerOpen">管理搜索服务</button>
+        <span class="hint">仅在垂域问答裁判调用联网搜索时使用。</span>
+      </div>
+      <div v-if="searchManagerOpen" class="provider-manager" aria-label="搜索服务管理">
+        <div class="provider-list">
+          <div class="provider-list-heading">
+            <strong>已保存的搜索服务</strong>
+            <button type="button" @click="editSearchProvider()" :disabled="searchProviderBusy">新增</button>
+          </div>
+          <p v-if="!searchProviders.length" class="hint">暂无网页配置，可添加多组 Tavily API Key。</p>
+          <div v-for="provider in searchProviders" :key="provider.id" class="provider-list-item">
+            <div>
+              <strong>{{ provider.name }}</strong>
+              <small>Tavily · 优先级 {{ provider.priority }} · {{ provider.enabled ? '已启用' : '已停用' }}</small>
+            </div>
+            <span>
+              <button type="button" @click="testSearchProvider(provider)" :disabled="searchProviderBusy">测试搜索</button>
+              <button type="button" @click="editSearchProvider(provider)" :disabled="searchProviderBusy">编辑</button>
+              <button type="button" class="btn-danger" @click="deleteSearchProvider(provider)" :disabled="searchProviderBusy">删除</button>
+            </span>
+          </div>
+        </div>
+        <form class="provider-form" @submit.prevent="saveSearchProvider">
+          <h3>{{ searchProviderForm.id ? '编辑 Tavily 服务' : '新增 Tavily 服务' }}</h3>
+          <label>显示名称<input v-model.trim="searchProviderForm.name" required maxlength="80" placeholder="例如 Tavily 主账号"></label>
+          <label>API Key<input v-model.trim="searchProviderForm.api_key" type="password" autocomplete="new-password"
+            :required="!searchProviderForm.id" maxlength="512" :placeholder="searchProviderForm.id ? '留空保留原 Key' : '填写 Tavily API Key'"></label>
+          <label>优先级（数字越小越先用）<input v-model.number="searchProviderForm.priority" type="number" required min="1" max="9999" step="1"></label>
+          <label class="provider-enabled"><input v-model="searchProviderForm.enabled" type="checkbox"> 启用</label>
+          <div class="provider-form-actions">
+            <button type="button" @click="testSearchProviderDraft"
+              :disabled="searchProviderBusy || (!searchProviderForm.api_key && !searchProviderForm.id)">测试连通性</button>
+            <button type="submit" class="primary" :disabled="searchProviderBusy">保存搜索服务</button>
+          </div>
+          <p class="hint">试搜会发出一次 Tavily 请求，不会保存配置。编辑时不填新 Key，则测试已保存的 Key。</p>
+        </form>
+      </div>
+      <p v-if="searchProviderMessage" class="provider-message" role="status" :class="{err:searchProviderError,ok:!searchProviderError}">{{ searchProviderMessage }}</p>
+    </template>
     <div class="row">
       <span class="lbl">整体任务并发：</span>
       <input aria-label="整体任务并发" type="number" min="1" max="64" v-model.number="concurrency" style="width:70px" :title="mode === 'operation' ? '任务类批跑同时评估的题数上限。抽帧并发和待评估容量自动计算。' : null">
-      <span class="hint">（当前批次同时处理的题目上限，包含视频下载、抽帧、阶段排队和模型评估）</span>
+      <span v-if="isVideoMode" class="hint">（当前批次同时处理的题目上限，包含视频下载、抽帧、阶段排队和模型评估）</span>
+      <span v-else class="hint">（当前批次同时评估的题目上限）</span>
     </div>
     <div v-if="['operation', 'operation_multi_group'].includes(mode) && submitMode!=='append'" class="row">
       <label>执行模式：<select aria-label="执行模式" v-model="executionMode" :disabled="running">
@@ -1377,7 +1428,7 @@
   </section>
   </div>
 
-  <section v-if="workspacePage==='evaluation' && taskModule==='comparison'" class="comparison-page">
+  <section v-if="workspacePage==='comparison'" class="comparison-page">
     <div class="comparison-page-topbar">
       <div>
         <h2>任务类对比分析</h2>

@@ -22,7 +22,9 @@ import hashlib, hmac, uuid
 
 import httpx
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import Callable
 import requests
+from pydantic import SecretStr
 
 WEB_SEARCH_TOOL = {
     "type": "function",
@@ -92,6 +94,25 @@ def _search_tavily(query: str, topk: int, key: str) -> list[dict]:
         {"url": x.get("url", ""), "title": x.get("title", ""), "snippet": x.get("content", "")}
         for x in data.get("results", [])
     ][:topk]
+
+
+def managed_tavily_request(query: str, topk: int, key: str, *, timeout: float = 5.0) -> list[dict]:
+    """Call Tavily with verified TLS and distinguish an empty search from a malformed response."""
+    response = httpx.post(
+        "https://api.tavily.com/search",
+        headers={"Authorization": f"Bearer {key}"},
+        json={"query": query, "max_results": topk},
+        timeout=timeout,
+    )
+    response.raise_for_status()
+    data = response.json()
+    results = data.get("results") if isinstance(data, dict) else None
+    if not isinstance(results, list) or not all(isinstance(item, dict) for item in results):
+        raise ValueError("Invalid Tavily results")
+    return [
+        {"url": item.get("url", ""), "title": item.get("title", ""), "snippet": item.get("content", "")}
+        for item in results[:topk]
+    ]
 
 
 def _search_serpapi(query: str, topk: int, key: str) -> list[dict]:
@@ -266,6 +287,42 @@ def _dedupe_key(item: dict) -> str:
     return ((item.get("title") or "").strip() + (item.get("snippet") or "").strip())[:60].lower()
 
 
+def _format_search_result(provider: str, item: dict) -> str:
+    title = (item.get("title") or "").strip()
+    snippet = (item.get("snippet") or "").strip()
+    return f"[{provider}] {title}：{snippet}" if title else f"[{provider}] {snippet}"
+
+
+def managed_tavily_search(
+    query: str, *, sources: tuple[tuple[str, SecretStr], ...], topk: int,
+) -> list[str]:
+    """Try enabled credentials in priority order; retry failures, not empty successful responses."""
+    revisions = tuple(revision for revision, _ in sources)
+    cache_key = f"managed-tavily:{revisions}:{query}:{topk}"
+    now = time.monotonic()
+    cached = _SEARCH_CACHE.get(cache_key)
+    if cached and now - cached[0] < _SEARCH_TTL:
+        return cached[1]
+    # Leave time for failover inside the judge's outer tool timeout (12s by default).
+    deadline = now + max(0.1, float(os.getenv("AUTO_EVAL_TOOL_TIMEOUT", "12")) - 0.5)
+    for index, (_, key) in enumerate(sources):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        try:
+            items = managed_tavily_request(
+                query, topk, key.get_secret_value(),
+                timeout=min(5.0, remaining / (len(sources) - index)),
+            )
+            results = [_format_search_result("tavily", item) for item in items]
+        except Exception:
+            continue
+        _SEARCH_CACHE[cache_key] = (now, results)
+        return results
+    # Do not cache a service failure (e.g. temporary rate limiting).
+    return []
+
+
 def web_search(query: str, providers=None, topk: int = 3) -> list[str]:
     """多源聚合搜索：并行调所有 providers，按 url 去重 + 交错排序（保多样性）+ 来源标注 + 截断。
 
@@ -313,11 +370,7 @@ def web_search(query: str, providers=None, topk: int = 3) -> list[str]:
         if len(merged) >= limit:
             break
     # 格式化为字符串（带来源标注 [tavily]/[bing]，便于裁判判断出处权威性）
-    out: list[str] = []
-    for p, item in merged:
-        title = (item.get("title") or "").strip()
-        snippet = (item.get("snippet") or "").strip()
-        out.append(f"[{p}] {title}：{snippet}" if title else f"[{p}] {snippet}")
+    out = [_format_search_result(p, item) for p, item in merged]
     _SEARCH_CACHE[ck] = (now, out)
     return out
 
@@ -403,12 +456,13 @@ def build_tools(
     fetch_enabled: bool,
     calculate_enabled: bool = True,
     python_enabled: bool = False,
+    search_override: Callable[[str], list[str]] | None = None,
 ):
     """返回 (工具定义列表, 名→可调用函数映射)。web_search 已绑定 providers/topk（多源聚合）。"""
     defs, fmap = [], {}
     if web_search_enabled:
         defs.append(WEB_SEARCH_TOOL)
-        fmap["web_search"] = partial(web_search, providers=search_providers, topk=search_topk)
+        fmap["web_search"] = search_override or partial(web_search, providers=search_providers, topk=search_topk)
     if fetch_enabled:
         defs.append(FETCH_PAGE_TOOL)
         fmap["fetch_page"] = fetch_page

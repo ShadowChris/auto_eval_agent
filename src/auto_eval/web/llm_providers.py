@@ -1,14 +1,10 @@
 """Web 评估台的可切换 LLM Provider 配置与密钥存储。"""
 from __future__ import annotations
 
-import base64
 import hashlib
 import json
-import os
 import re
-import threading
 import time
-import uuid
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -17,10 +13,10 @@ from cryptography.fernet import Fernet, InvalidToken
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from ..config import AppConfig
+from .provider_storage import STORE_LOCK as _STORE_LOCK, atomic_json_write as _atomic_json_write, provider_fernet
 
 
 PROVIDER_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
-_STORE_LOCK = threading.RLock()
 
 
 class LLMProviderPayload(BaseModel):
@@ -119,19 +115,6 @@ def _revision(data: dict[str, Any]) -> str:
     return hashlib.sha256(content).hexdigest()[:12]
 
 
-def _atomic_json_write(path: Path, data: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
-    try:
-        tmp.write_text(
-            json.dumps(data, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-        os.replace(tmp, path)
-    finally:
-        tmp.unlink(missing_ok=True)
-
-
 class LLMProviderStore:
     """原子保存 Provider；API Key 使用 Fernet 加密且从不进入公开结果。"""
 
@@ -142,30 +125,7 @@ class LLMProviderStore:
         self.key_path = self.settings_dir / ".llm_provider_key"
 
     def _fernet(self) -> Fernet:
-        configured = os.getenv("AUTO_EVAL_CREDENTIAL_KEY", "").strip()
-        if configured:
-            try:
-                raw = configured.encode("ascii")
-                if len(base64.urlsafe_b64decode(raw)) == 32:
-                    return Fernet(raw)
-            except Exception:
-                pass
-            derived = base64.urlsafe_b64encode(
-                hashlib.sha256(configured.encode("utf-8")).digest()
-            )
-            return Fernet(derived)
-
-        with _STORE_LOCK:
-            if self.key_path.is_file():
-                return Fernet(self.key_path.read_bytes().strip())
-            self.settings_dir.mkdir(parents=True, exist_ok=True)
-            key = Fernet.generate_key()
-            self.key_path.write_bytes(key)
-            try:
-                self.key_path.chmod(0o600)
-            except OSError:
-                pass
-            return Fernet(key)
+        return provider_fernet(self.key_path)
 
     def _load(self) -> list[dict[str, Any]]:
         if not self.path.is_file():

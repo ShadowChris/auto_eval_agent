@@ -16,6 +16,7 @@ import tempfile
 import time
 import uuid
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Literal
 from urllib.parse import quote
@@ -38,7 +39,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ..analysis.operation_comparison import compare_operation_batches
 from ..analysis.operation_report import build_comparison_report, build_single_report
-from ..config import ExpertKnowledgeBase, load_config
+from ..config import AppConfig, ExpertKnowledgeBase, load_config
 from ..expert_knowledge import ExpertKnowledgeStore, render_expert_knowledge
 from ..media import extract_scene_keyframes as extract_visual_keyframes, probe_duration
 from ..operation_keyframes import extract_scene_keyframes
@@ -47,7 +48,8 @@ from ..query_images import attachment_image_fields
 from ..report.operation import OPERATION_REPORT_ASSETS, build_operation_report_html
 from ..table_dataset import convert_table
 from ..llm_stream import ProviderStreamError, build_openai_client, stream_chat_completion
-from .parse_input import Mode, operation_query_images, parse_jsonl, parse_text
+from ..judges.tools import managed_tavily_search
+from .parse_input import Mode, normalize_single_item, operation_query_images, parse_jsonl, parse_text
 from .history import (
     build_operation_comparison_xlsx,
     build_xlsx,
@@ -118,6 +120,7 @@ from .llm_providers import (
     LLMProviderPayload,
     LLMProviderStore,
 )
+from .search_providers import SearchProviderStore, create_search_provider_router
 from .runner import (
     refresh_task_summary,
     run_append,
@@ -273,6 +276,7 @@ class RerunReq(BaseModel):
     item_indices: list[int]
     judge_backend: dict | None = None
     request_rate_limit: dict | None = None
+    search_provider_id: str | None = None
 
 
 class OperationForkReq(BaseModel):
@@ -315,6 +319,40 @@ def _operation_video_roots() -> list[Path]:
 
 def _llm_provider_store() -> LLMProviderStore:
     return LLMProviderStore(RUNS_DIR / "web_settings")
+
+
+def _search_provider_store() -> SearchProviderStore:
+    return SearchProviderStore(RUNS_DIR / "web_settings")
+
+
+app.include_router(create_search_provider_router(lambda: _search_provider_store()))
+
+
+def _with_search_provider_config(mode: str, options: dict, runtime_cfg: AppConfig) -> AppConfig:
+    """Pin a credential snapshot for one QA run; persist only public metadata."""
+    options.pop("search_backend", None)
+    selected = options.pop("search_provider_id", None)
+    if mode != "single":
+        return runtime_cfg
+    if selected is not None and not isinstance(selected, str):
+        raise ValueError("搜索服务 ID 格式无效")
+    selected = (selected or "").strip()
+    try:
+        providers = _search_provider_store().resolve(selected)
+    except KeyError:
+        raise ValueError("所选搜索服务不存在，请重新选择") from None
+    if not providers:
+        return runtime_cfg
+    if selected:
+        options["search_provider_id"] = selected
+    options["search_backend"] = {"providers": [provider.public_snapshot() for provider in providers]}
+    eval_options = runtime_cfg.eval_options.model_copy()
+    eval_options._managed_search = partial(
+        managed_tavily_search,
+        sources=tuple((provider.revision, provider.api_key) for provider in providers),
+        topk=eval_options.search_topk,
+    )
+    return runtime_cfg.model_copy(update={"eval_options": eval_options})
 
 
 def _normalize_request_rate_limit(
@@ -1364,6 +1402,14 @@ async def api_eval(req: EvalReq):
             req = req.model_copy(update={"items": normalize_operation_batch(req.items)})
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
+    elif req.mode == "single":
+        normalized_items = []
+        for index, item in enumerate(req.items, start=1):
+            try:
+                normalized_items.append(normalize_single_item(item))
+            except ValueError as exc:
+                raise HTTPException(422, f"第 {index} 题：{exc}") from exc
+        req = req.model_copy(update={"items": normalized_items})
     if req.mode != "operation" and "execution_mode" in req.options:
         raise HTTPException(422, "分阶段执行模式目前仅支持任务类")
     app_cfg = cfg()
@@ -1426,6 +1472,7 @@ async def api_eval(req: EvalReq):
             app_cfg,
             requested_options,
         )
+        runtime_cfg = _with_search_provider_config(req.mode, task_options, runtime_cfg)
     except KeyError as exc:
         raise HTTPException(422, f"Provider 不存在：{exc.args[0]}") from exc
     except (ValueError, OSError) as exc:
@@ -3083,11 +3130,14 @@ async def api_eval_rerun(task_id: str, req: RerunReq):
             rerun_options["request_rate_limit"] = req.request_rate_limit
         else:
             rerun_options.pop("request_rate_limit", None)
+    if "search_provider_id" in req.model_fields_set:
+        rerun_options["search_provider_id"] = req.search_provider_id
     try:
         normalized_rerun_options, runtime_cfg = _normalize_eval_options(
             cfg(),
             rerun_options,
         )
+        runtime_cfg = _with_search_provider_config(task.mode, normalized_rerun_options, runtime_cfg)
     except KeyError as exc:
         raise HTTPException(422, f"Provider 不存在：{exc.args[0]}") from exc
     except ValueError as exc:
@@ -3107,6 +3157,8 @@ async def api_eval_rerun(task_id: str, req: RerunReq):
         "base_status": base_status,
         "started_at": datetime.now().timestamp(),
         "judge_backend": rerun_backend,
+        **({"search_backend": normalized_rerun_options["search_backend"]}
+           if "search_backend" in normalized_rerun_options else {}),
         "request_rate_limit": dict(
             normalized_rerun_options.get("request_rate_limit") or {}
         ),

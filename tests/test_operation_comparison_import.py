@@ -389,12 +389,12 @@ def test_comparison_export_mixes_history_and_upload(monkeypatch) -> None:
     assert uploaded_values["录屏时长"] == 9.5
 
 
-def test_comparison_module_ui_is_parallel_workspace() -> None:
+def test_comparison_module_ui_is_an_operation_page() -> None:
     html = (server.STATIC_DIR / "index.html").read_text(encoding="utf-8")
     js = (server.STATIC_DIR / "app.js").read_text(encoding="utf-8")
 
     assert "任务类对比分析" in html
-    assert "taskModule==='comparison'" in html
+    assert "workspacePage==='comparison'" in html
     assert "上传评估结果集" in html
     assert "加入对比分析" in html
     assert 'fetch("/api/operation/comparison/import?compact=true"' in js
