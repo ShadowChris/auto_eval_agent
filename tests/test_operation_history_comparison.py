@@ -433,7 +433,9 @@ def test_history_comparison_api_and_xlsx_export(monkeypatch) -> None:
     workbook = openpyxl.load_workbook(BytesIO(response.body), data_only=True)
     assert workbook.sheetnames == [
         "逐题横向对比",
-        "数据集明细",
+        "对比行索引",
+        "数据集明细_对照组",
+        "数据集明细_实验组A",
         "对比概览",
         "Issue Type对比",
         "需复核类别对比",

@@ -148,8 +148,8 @@ def test_saved_references_support_analysis_and_both_exports_after_restart(upload
     exported = client.post("/api/operation/comparison/export?format=xlsx", json=request)
     assert exported.status_code == 200
     workbook = load_workbook(BytesIO(exported.content))
-    assert workbook.sheetnames[:2] == ["逐题横向对比", "数据集明细"]
-    values = list(workbook["数据集明细"].values)
+    assert workbook.sheetnames[:4] == ["逐题横向对比", "对比行索引", "数据集明细_对照组", "数据集明细_实验组A"]
+    values = list(workbook["数据集明细_对照组"].values)
     assert any("原始标签" in row for row in values)
     assert client.post("/api/operation/comparison/export?format=html", json=request).status_code == 200
     client.delete(f"/api/operation/comparison/uploads/{first['source_id']}")
