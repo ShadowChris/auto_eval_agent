@@ -2345,6 +2345,10 @@ def operation_comparison_batch(snapshot: dict, *, include_source_data: bool = Fa
         for row in user_result_rows
         if str(row.get("数据集序号", "")).isdigit()
     }
+    dataset_details = {
+        int(row["数据集序号"]) - 1: row
+        for row in _dataset_rows(normalized, compact_media=True)
+    } if include_source_data else {}
     rows = []
     for position, item in enumerate(items):
         if not is_item_active(item):
@@ -2388,6 +2392,7 @@ def operation_comparison_batch(snapshot: dict, *, include_source_data: bool = Fa
                 comparison_row["input_data"].setdefault(key, item[key])
         if include_source_data:
             comparison_row["source_data"] = source
+            comparison_row["dataset_detail"] = dataset_details.get(position) or {}
         rows.append(comparison_row)
     backend = _judge_backend_summary(normalized)
     return {
@@ -3152,7 +3157,9 @@ def build_operation_comparison_xlsx(payload: dict) -> bytes:
             union_rows,
             detail_fields,
         )),
-        ("数据集明细", _operation_comparison_dataset_sheet(payload)),
+        ("对比行索引", _operation_comparison_index_sheet(payload)),
+        *[(f"数据集明细_{group['group_label']}", _operation_comparison_dataset_sheet(payload, group))
+          for group in groups],
         ("对比概览", _matrix_sheet_xml(
             overview,
             widths=[22, 46, 22, 14, 16, 12, 12, 12, 14, 14, 14, 12, 14, 14, 14, 14, 14, 18],
@@ -3180,23 +3187,84 @@ def build_operation_comparison_xlsx(payload: dict) -> bytes:
     return _build_xlsx_xml_sheets(sheets)
 
 
-def _operation_comparison_dataset_sheet(payload: dict[str, Any]) -> str:
-    """一题一行的共享原始明细，与横向结果使用相同的序号和数据起始行。"""
-    groups = {group["task_id"]: group for group in payload.get("groups") or []}
+def _operation_comparison_group_source(entry: dict, task_id: str, position: int) -> dict | None:
+    """读取已对齐的来源，不以业务 id 二次关联；兼容旧导出 payload。"""
+    source = (entry.get("group_sources") or {}).get(task_id)
+    if source is not None:
+        return source
+    exported = (entry.get("group_rows") or {}).get(task_id)
+    if exported is None:
+        return None
+    return {
+        "source_order": position - 1,
+        "dataset_sequence": exported.get("数据集序号", position),
+        "source_data": exported,
+    }
+
+
+def _operation_comparison_input_sheet(title: str, rows: list[dict], default_headers: list[str]) -> str:
+    headers = list(dict.fromkeys(key for row in rows for key in row)) or default_headers
+    table = [
+        [title] + [""] * (len(headers) - 1),
+        headers,
+        *[[row.get(header, "") for header in headers] for row in rows],
+    ]
+    return _matrix_sheet_xml(
+        table,
+        widths=[_width(header) for header in headers],
+        row_styles={1: 8, 2: 15},
+        merge_refs=[f"A1:{_col(len(headers))}1"],
+        row_heights={1: 28, 2: 28},
+        auto_filter_ref=f"A2:{_col(len(headers))}{len(table)}",
+        freeze_rows=2,
+        freeze_columns=2,
+    )
+
+
+def _operation_comparison_index_sheet(payload: dict[str, Any]) -> str:
+    """与横向对比逐行对应的轻量索引，各组原始输入另表保存。"""
+    groups = payload.get("groups") or []
+    headers = ["对比序号", "匹配键", "id", "query", "存在组数", "所有组共有"]
+    headers.extend(f"{group['group_label']}_数据集序号" for group in groups)
+    headers.append("共享输入差异")
     rows = []
     for position, entry in enumerate(payload.get("union_rows") or [], start=1):
-        source = dict(entry.get("source_data") or {})
-        group = groups.get(entry.get("source_task_id"), {})
-        identities = operation_result_identity_fields(source)
+        source = entry.get("source_data") or {}
         row = {
             "对比序号": entry.get("comparison_index", position),
             "匹配键": entry.get("match_key") or "",
+            "id": operation_result_identity_fields(source)["id"],
+            "query": source.get("query", ""),
+            "存在组数": entry.get("present_group_count", 0),
+            "所有组共有": "是" if entry.get("all_groups_present") else "否",
+        }
+        for group in groups:
+            original = _operation_comparison_group_source(entry, group["task_id"], position)
+            row[f"{group['group_label']}_数据集序号"] = original["dataset_sequence"] if original else ""
+        row["共享输入差异"] = "；".join(entry.get("input_mismatches") or [])
+        rows.append(row)
+    return _operation_comparison_input_sheet(
+        "对比行索引：与逐题横向对比逐行对应；各组数据集序号关联各自原始明细", rows, headers,
+    )
+
+
+def _operation_comparison_dataset_sheet(payload: dict[str, Any], group: dict[str, Any]) -> str:
+    """按该组原始顺序保存完整字段，用对比序号反查横向结果。"""
+    records = []
+    for position, entry in enumerate(payload.get("union_rows") or [], start=1):
+        original = _operation_comparison_group_source(entry, group["task_id"], position)
+        if original is not None:
+            records.append((original["source_order"], entry.get("comparison_index", position), original))
+    rows = []
+    for _, comparison_index, original in sorted(records, key=lambda record: record[0]):
+        source = dict(original["source_data"])
+        identities = operation_result_identity_fields(source)
+        row = {
+            "对比序号": comparison_index,
+            "数据集序号": original["dataset_sequence"],
             "id": identities["id"],
             "metadata.id": source.get("metadata.id", identities["metadata.id"]),
             "query": source.get("query", ""),
-            "明细来源组": group.get("group_label", ""),
-            "明细来源数据集": group.get("group_name", ""),
-            "共享输入差异": "；".join(entry.get("input_mismatches") or []),
         }
         # 除已置前的原始标识列外，保留原始字段；与追溯列冲突时加数字后缀。
         occupied = set(row) | set(source)
@@ -3211,25 +3279,14 @@ def _operation_comparison_dataset_sheet(payload: dict[str, Any]) -> str:
                 target = f"{key}_{suffix}"
             row[target] = value
             occupied.add(target)
+        # 原生任务复用单组明细的媒体相对路径、分段、版本等辅助字段。
+        # 原始列已经完整保留，辅助字段不覆盖原始值。
+        for key, value in (original.get("dataset_detail") or {}).items():
+            row.setdefault(key, value)
         rows.append(row)
-    headers = list(dict.fromkeys(key for row in rows for key in row)) or [
-        "对比序号", "匹配键", "id", "metadata.id", "query",
-        "明细来源组", "明细来源数据集", "共享输入差异",
-    ]
-    table = [
-        ["共享数据集明细：优先使用对照组原始数据；与逐题横向对比逐行对应"] + [""] * (len(headers) - 1),
-        headers,
-        *[[row.get(header, "") for header in headers] for row in rows],
-    ]
-    return _matrix_sheet_xml(
-        table,
-        widths=[_width(header) for header in headers],
-        row_styles={1: 8, 2: 15},
-        merge_refs=[f"A1:{_col(len(headers))}1"],
-        row_heights={1: 28, 2: 28},
-        auto_filter_ref=f"A2:{_col(len(headers))}{len(table)}",
-        freeze_rows=2,
-        freeze_columns=2,
+    return _operation_comparison_input_sheet(
+        f"{group['group_label']}原始数据集：{group.get('group_name') or ''}；保留本组原始顺序，按对比序号关联横向结果",
+        rows, ["对比序号", "数据集序号", "id", "metadata.id", "query"],
     )
 
 
