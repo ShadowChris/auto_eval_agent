@@ -40,7 +40,7 @@ TEST_QUERY = "中国最长的河流"
 
 def test_key_env_mapping():
     """验证所有 provider 在 _KEY_ENV 中都有对应的环境变量名。"""
-    expected = {"tavily", "serpapi", "bing", "jina", "google", "search_plan_internal"}
+    expected = {"tavily", "serpapi", "bing", "jina", "google", "search_internal", "search_plan_internal"}
     actual = set(_KEY_ENV.keys())
     assert actual == expected, f"缺少 provider: {expected - actual}"
 
@@ -60,9 +60,10 @@ def test_no_hardcoded_secrets():
 # ============================================================
 
 @pytest.mark.skipif(
-    not os.environ.get("GOOGLE_INTERNAL_API_KEY"),
-    reason="需要设置 GOOGLE_INTERNAL_API_KEY 环境变量",
+    not os.environ.get("GOOGLE_INTERNAL_API_KEY") or not os.environ.get("AUTO_EVAL_SEARCH_CONFIG"),
+    reason="需要配置 Google Key 和服务端 legacy 检索配置",
 )
+@pytest.mark.integration
 def test_google_search_direct():
     """直接调用 _search_google，测试内部 Google 搜索代理连通性。"""
     key = os.environ["GOOGLE_INTERNAL_API_KEY"]
@@ -78,9 +79,10 @@ def test_google_search_direct():
 
 
 @pytest.mark.skipif(
-    not os.environ.get("GOOGLE_INTERNAL_API_KEY"),
-    reason="需要设置 GOOGLE_INTERNAL_API_KEY 环境变量",
+    not os.environ.get("GOOGLE_INTERNAL_API_KEY") or not os.environ.get("AUTO_EVAL_SEARCH_CONFIG"),
+    reason="需要配置 Google Key 和服务端 legacy 检索配置",
 )
+@pytest.mark.integration
 def test_google_search_via_web_search():
     """通过 web_search() 入口测试 google provider 连通性。"""
     results = web_search(TEST_QUERY, providers="google", topk=3)
@@ -130,12 +132,14 @@ def test_tavily_search_via_web_search():
 
 
 @pytest.mark.skipif(
-    not os.environ.get("SEARCH_PLAN_INTERNAL_API_KEY"),
-    reason="需要设置 SEARCH_PLAN_INTERNAL_API_KEY 环境变量",
+    not (os.environ.get("SEARCH_INTERNAL_API_KEY") or os.environ.get("SEARCH_PLAN_INTERNAL_API_KEY"))
+    or not os.environ.get("AUTO_EVAL_SEARCH_CONFIG"),
+    reason="需要配置内部检索 Key 和服务端 legacy 检索配置",
 )
+@pytest.mark.integration
 def test_search_plan_internal_direct():
     """直接调用 _search_search_plan_internal，测试搜索规划引擎连通性。"""
-    key = os.environ["SEARCH_PLAN_INTERNAL_API_KEY"]
+    key = os.environ.get("SEARCH_INTERNAL_API_KEY") or os.environ["SEARCH_PLAN_INTERNAL_API_KEY"]
     results = _search_search_plan_internal(TEST_QUERY, 3, key)
 
     print(f"\n[search_plan_internal] 查询: {TEST_QUERY}")
@@ -147,9 +151,11 @@ def test_search_plan_internal_direct():
 
 
 @pytest.mark.skipif(
-    not os.environ.get("SEARCH_PLAN_INTERNAL_API_KEY"),
-    reason="需要设置 SEARCH_PLAN_INTERNAL_API_KEY 环境变量",
+    not (os.environ.get("SEARCH_INTERNAL_API_KEY") or os.environ.get("SEARCH_PLAN_INTERNAL_API_KEY"))
+    or not os.environ.get("AUTO_EVAL_SEARCH_CONFIG"),
+    reason="需要配置内部检索 Key 和服务端 legacy 检索配置",
 )
+@pytest.mark.integration
 def test_search_plan_internal_via_web_search():
     """通过 web_search() 入口测试 search_plan_internal provider 连通性。"""
     results = web_search(TEST_QUERY, providers="search_plan_internal", topk=3)

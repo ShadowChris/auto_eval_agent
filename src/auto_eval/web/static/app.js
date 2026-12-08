@@ -135,6 +135,14 @@ createApp({
     }
     const mode = ref("operation");
     const searchProviders = ref([]);
+    const searchKindLabels = { tavily: "Tavily", search_internal: "内部检索", google: "内部 Google 代理" };
+    const searchParamTemplates = {
+      search_internal: { from: "", sregion: "cn", need_box_ids: [] },
+      google: {
+        country: "cn", lang: "zh", dev: "pc", engine: "google",
+        page: 20, tbm: "all", hasContent: "true", requestTime: 6, cacheTime: 1,
+      },
+    };
     const selectedSearchProviderId = ref("");
     const searchManagerOpen = ref(false);
     const searchProviderBusy = ref(false);
@@ -142,6 +150,11 @@ createApp({
     const searchProviderError = ref(false);
     const searchProviderForm = ref(emptySearchProviderForm());
     const enabledSearchProviders = computed(() => searchProviders.value.filter(provider => provider.enabled));
+    const automaticSearchProviders = computed(() => {
+      const providers = enabledSearchProviders.value;
+      const preferred = providers.find(provider => provider.is_default);
+      return preferred ? [preferred, ...providers.filter(provider => provider.id !== preferred.id)] : providers;
+    });
     const isMultiGroupMode = computed(() => mode.value === "operation_multi_group");
     const isVideoMode = computed(() => ["operation", "operation_multi_group", "rich_content", "rich_content_quality"].includes(mode.value));
     const text = ref("");
@@ -4044,7 +4057,10 @@ createApp({
     }
 
     function emptySearchProviderForm() {
-      return { id: "", name: "", kind: "tavily", api_key: "", priority: 100, enabled: true };
+      return {
+        id: "", name: "", kind: "tavily", base_url: "", endpoint_id: "", auth_id: "", paramsText: "", query: "",
+        api_key: "", max_concurrency: 8, enabled: true,
+      };
     }
 
     async function searchProviderRequest(path = "", method = "GET", payload) {
@@ -4075,7 +4091,8 @@ createApp({
     }
 
     async function refreshSearchProviders() {
-      searchProviders.value = (await searchProviderRequest()).items || [];
+      const data = await searchProviderRequest();
+      searchProviders.value = data.items || [];
     }
 
     function editSearchProvider(provider) {
@@ -4084,18 +4101,63 @@ createApp({
         id: provider.id,
         name: provider.name,
         kind: provider.kind,
-        priority: provider.priority,
+        base_url: provider.base_url || "",
+        endpoint_id: provider.endpoint_id || "",
+        auth_id: provider.auth_id || "",
+        paramsText: JSON.stringify(provider.params || {}, null, 2),
+        max_concurrency: provider.max_concurrency ?? 8,
         enabled: provider.enabled,
       } : emptySearchProviderForm();
     }
 
+    function resetSearchProviderParams() {
+      searchProviderForm.value.paramsText = JSON.stringify(searchParamTemplates[searchProviderForm.value.kind] || {}, null, 2);
+    }
+
+    function changeSearchProviderKind() {
+      searchProviderForm.value.base_url = "";
+      searchProviderForm.value.endpoint_id = "";
+      searchProviderForm.value.auth_id = "";
+      searchProviderForm.value.api_key = "";
+      resetSearchProviderParams();
+    }
+
+    function searchProviderPayload() {
+      const { id, paramsText, query, ...payload } = searchProviderForm.value;
+      try {
+        payload.params = payload.kind === "tavily" ? {} : JSON.parse(paramsText.trim() || "{}");
+        if (!payload.params || Array.isArray(payload.params) || typeof payload.params !== "object") {
+          throw new Error();
+        }
+      } catch {
+        throw new Error("请求体模板必须是有效的 JSON 对象。");
+      }
+      return { id, query, payload };
+    }
+
     async function saveSearchProvider() {
-      const { id, ...payload } = searchProviderForm.value;
       await runSearchProviderAction(async () => {
+        const { id, payload } = searchProviderPayload();
         await searchProviderRequest(id ? "/" + encodeURIComponent(id) : "", id ? "PUT" : "POST", payload);
         editSearchProvider();
         await refreshSearchProviders();
         searchProviderMessage.value = "已保存，下次启动评估时生效。";
+      });
+    }
+
+    function setDefaultSearchProvider(provider) {
+      return runSearchProviderAction(async () => {
+        const data = await searchProviderRequest("/" + encodeURIComponent(provider.id) + "/default", "POST");
+        searchProviders.value = data.items;
+        searchProviderMessage.value = `已将「${provider.name}」设为默认，下次启动评估时生效。`;
+      });
+    }
+
+    function moveSearchProvider(provider, direction) {
+      return runSearchProviderAction(async () => {
+        const data = await searchProviderRequest("/" + encodeURIComponent(provider.id) + "/move", "POST", { direction });
+        searchProviders.value = data.items;
+        searchProviderMessage.value = "已保存检索顺序，下次启动评估时生效。";
       });
     }
 
@@ -4112,8 +4174,8 @@ createApp({
 
     async function runSearchProviderTest(path, payload) {
       await runSearchProviderAction(async () => {
-        searchProviderMessage.value = "正在测试 Tavily 连通性…";
-        const data = await searchProviderRequest(path, "POST", payload);
+        searchProviderMessage.value = "正在测试检索连通性…";
+        const data = await searchProviderRequest(path, "POST", typeof payload === "function" ? payload() : payload);
         const result = data.count ? data.count + " 条结果" : "未返回搜索结果";
         searchProviderMessage.value = "连接成功：" + result + " · " + data.elapsed_ms + " ms";
       });
@@ -4124,8 +4186,11 @@ createApp({
     }
 
     function testSearchProviderDraft() {
-      const { id, api_key } = searchProviderForm.value;
-      return runSearchProviderTest("/test", { provider_id: id, api_key });
+      return runSearchProviderTest("/test", () => {
+        const { id, query, payload } = searchProviderPayload();
+        const { kind, base_url, endpoint_id, auth_id, params, api_key } = payload;
+        return { provider_id: id, kind, base_url, endpoint_id, auth_id, params, api_key, query };
+      });
     }
 
     watch(mode, current => {
@@ -4553,8 +4618,11 @@ createApp({
       providerMessage, providerError, onProviderChange, loadProviders, newProvider,
       editProvider, saveProvider, deleteProvider, testProvider,
       saveProviderDefault, clearProviderDefault,
-      searchProviders, enabledSearchProviders, selectedSearchProviderId, searchManagerOpen,
+      searchProviders, enabledSearchProviders, automaticSearchProviders, selectedSearchProviderId, searchManagerOpen,
+      searchKindLabels,
       searchProviderBusy, searchProviderMessage, searchProviderError, searchProviderForm,
+      changeSearchProviderKind, resetSearchProviderParams,
+      setDefaultSearchProvider, moveSearchProvider,
       editSearchProvider, saveSearchProvider, deleteSearchProvider, testSearchProvider, testSearchProviderDraft,
       concurrency, rateLimitRequests, rateLimitWindowSeconds, evalTimeout,
       executionMode, versionBusy, versionName, versionScope, versionPanelOpen, versionMode,

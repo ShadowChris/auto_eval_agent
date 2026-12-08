@@ -1,0 +1,38 @@
+{
+  "endpoints": {
+    "internal-search": {
+      "kind": "search_internal",
+      "url": "https://search.example.invalid/search-gpt"
+    },
+    "internal-google": {
+      "kind": "google",
+      "url": "https://google-proxy.example.invalid/search"
+    }
+  },
+  "legacy": {
+    "search_internal": {
+      "endpoint_id": "internal-search",
+      "params": {
+        "from": "replace-source-id",
+        "sregion": "cn",
+        "need_box_ids": ["108", "1801"],
+        "traffic_identity": "replace-traffic-identity"
+      }
+    },
+    "google": {
+      "endpoint_id": "internal-google",
+      "params": {
+        "cpId": "replace-cp-id",
+        "country": "cn",
+        "lang": "zh",
+        "dev": "pc",
+        "engine": "google",
+        "page": 20,
+        "tbm": "all",
+        "hasContent": "true",
+        "requestTime": 6,
+        "cacheTime": 1
+      }
+    }
+  }
+}
