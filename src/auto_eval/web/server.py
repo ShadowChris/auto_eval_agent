@@ -48,7 +48,7 @@ from ..query_images import attachment_image_fields
 from ..report.operation import OPERATION_REPORT_ASSETS, build_operation_report_html
 from ..table_dataset import convert_table
 from ..llm_stream import ProviderStreamError, build_openai_client, stream_chat_completion
-from ..judges.tools import managed_tavily_search
+from ..judges.tools import managed_search
 from .parse_input import Mode, normalize_single_item, operation_query_images, parse_jsonl, parse_text
 from .history import (
     build_operation_comparison_xlsx,
@@ -337,10 +337,19 @@ def _with_search_provider_config(mode: str, options: dict, runtime_cfg: AppConfi
     if selected is not None and not isinstance(selected, str):
         raise ValueError("搜索服务 ID 格式无效")
     selected = (selected or "").strip()
-    try:
-        providers = _search_provider_store().resolve(selected)
-    except KeyError:
-        raise ValueError("所选搜索服务不存在，请重新选择") from None
+    providers, has_managed_config = (), False
+    if selected != "disabled":
+        try:
+            providers, has_managed_config = _search_provider_store().resolve_selection(selected)
+        except KeyError:
+            raise ValueError("所选搜索服务不存在，请重新选择") from None
+    if selected == "disabled" or (has_managed_config and not providers):
+        if selected:
+            options["search_provider_id"] = selected
+        options["search_backend"] = {"mode": "disabled"}
+        return runtime_cfg.model_copy(update={
+            "judges": [judge.model_copy(update={"enable_web_search": False}) for judge in runtime_cfg.judges],
+        })
     if not providers:
         return runtime_cfg
     if selected:
@@ -348,8 +357,8 @@ def _with_search_provider_config(mode: str, options: dict, runtime_cfg: AppConfi
     options["search_backend"] = {"providers": [provider.public_snapshot() for provider in providers]}
     eval_options = runtime_cfg.eval_options.model_copy()
     eval_options._managed_search = partial(
-        managed_tavily_search,
-        sources=tuple((provider.revision, provider.api_key) for provider in providers),
+        managed_search,
+        sources=tuple((provider.kind, provider.cache_revision, provider.request) for provider in providers),
         topk=eval_options.search_topk,
     )
     return runtime_cfg.model_copy(update={"eval_options": eval_options})

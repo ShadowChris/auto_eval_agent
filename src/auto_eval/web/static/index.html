@@ -622,11 +622,12 @@
     </template>
     <template v-if="mode==='single'">
       <div class="row">
-        <label>Tavily 检索：
+        <label>检索工具：
           <select v-model="selectedSearchProviderId" :disabled="searchProviderBusy">
-            <option value="">{{ enabledSearchProviders.length ? '自动（按优先级切换）' : '沿用服务端默认配置' }}</option>
-            <option v-for="provider in enabledSearchProviders" :key="provider.id" :value="provider.id">{{ provider.name }} · Tavily</option>
-            <option v-if="selectedSearchProviderId && !enabledSearchProviders.some(provider => provider.id === selectedSearchProviderId)"
+            <option value="">{{ automaticSearchProviders.length ? '自动（优先 ' + automaticSearchProviders[0].name + '）' : searchProviders.length ? '自动（已全部停用）' : '沿用服务端默认配置' }}</option>
+            <option value="disabled">本批次关闭检索</option>
+            <option v-for="provider in enabledSearchProviders" :key="provider.id" :value="provider.id">{{ provider.name }} · {{ searchKindLabels[provider.kind] }}</option>
+            <option v-if="selectedSearchProviderId && selectedSearchProviderId!=='disabled' && !enabledSearchProviders.some(provider => provider.id === selectedSearchProviderId)"
               :value="selectedSearchProviderId" disabled>原搜索服务不可用，请重新选择</option>
           </select>
         </label>
@@ -639,32 +640,62 @@
             <strong>已保存的搜索服务</strong>
             <button type="button" @click="editSearchProvider()" :disabled="searchProviderBusy">新增</button>
           </div>
-          <p v-if="!searchProviders.length" class="hint">暂无网页配置，可添加多组 Tavily API Key。</p>
-          <div v-for="provider in searchProviders" :key="provider.id" class="provider-list-item">
+          <p v-if="!searchProviders.length" class="hint">暂无网页配置，可添加 Tavily、内部检索或内部 Google 代理。</p>
+          <p v-else class="hint">默认服务先用，失败后按列表从上到下尝试其他已启用服务。未设置默认时，从列表顶部开始。</p>
+          <p v-if="automaticSearchProviders.length" class="hint search-provider-order">自动尝试顺序：{{ automaticSearchProviders.map(provider => provider.name).join(' → ') }}</p>
+          <div v-for="(provider, index) in searchProviders" :key="provider.id" class="provider-list-item search-provider-item">
             <div>
               <strong>{{ provider.name }}</strong>
-              <small>Tavily · 优先级 {{ provider.priority }} · {{ provider.enabled ? '已启用' : '已停用' }}</small>
+              <span v-if="provider.is_default" class="search-provider-default">默认</span>
+              <small>{{ searchKindLabels[provider.kind] }} · {{ provider.enabled ? '已启用' : '已停用' }} · 并发上限 {{ provider.max_concurrency }}</small>
             </div>
-            <span>
+            <div class="search-provider-actions">
+              <button type="button" @click="moveSearchProvider(provider, 'up')" :disabled="searchProviderBusy || index===0"
+                :aria-label="'上移 ' + provider.name">上移</button>
+              <button type="button" @click="moveSearchProvider(provider, 'down')" :disabled="searchProviderBusy || index===searchProviders.length-1"
+                :aria-label="'下移 ' + provider.name">下移</button>
+              <button v-if="provider.enabled && !provider.is_default" type="button" @click="setDefaultSearchProvider(provider)"
+                :disabled="searchProviderBusy" :aria-label="'设为默认 ' + provider.name">设为默认</button>
               <button type="button" @click="testSearchProvider(provider)" :disabled="searchProviderBusy">测试搜索</button>
               <button type="button" @click="editSearchProvider(provider)" :disabled="searchProviderBusy">编辑</button>
               <button type="button" class="btn-danger" @click="deleteSearchProvider(provider)" :disabled="searchProviderBusy">删除</button>
-            </span>
+            </div>
           </div>
         </div>
         <form class="provider-form" @submit.prevent="saveSearchProvider">
-          <h3>{{ searchProviderForm.id ? '编辑 Tavily 服务' : '新增 Tavily 服务' }}</h3>
+          <h3>{{ searchProviderForm.id ? '编辑检索服务' : '新增检索服务' }}</h3>
+          <label>工具类型
+            <select v-model="searchProviderForm.kind" @change="changeSearchProviderKind">
+              <option v-for="(name, kind) in searchKindLabels" :key="kind" :value="kind">{{ name }}</option>
+            </select>
+          </label>
           <label>显示名称<input v-model.trim="searchProviderForm.name" required maxlength="80" placeholder="例如 Tavily 主账号"></label>
           <label>API Key<input v-model.trim="searchProviderForm.api_key" type="password" autocomplete="new-password"
-            :required="!searchProviderForm.id" maxlength="512" :placeholder="searchProviderForm.id ? '留空保留原 Key' : '填写 Tavily API Key'"></label>
-          <label>优先级（数字越小越先用）<input v-model.number="searchProviderForm.priority" type="number" required min="1" max="9999" step="1"></label>
+            :required="!searchProviderForm.id" maxlength="512" :placeholder="searchProviderForm.id ? '不换类型或地址时可留空保留原 Key' : '填写 API Key'"></label>
+          <template v-if="searchProviderForm.kind!=='tavily'">
+            <label>完整接口 URL
+              <input v-model.trim="searchProviderForm.base_url" type="url" :required="!searchProviderForm.endpoint_id"
+                maxlength="2048" placeholder="https://search.example.com/api/search">
+            </label>
+            <p v-if="searchProviderForm.endpoint_id" class="hint">留空则沿用旧接口 {{ searchProviderForm.endpoint_id }}。</p>
+            <p class="hint">填写到实际 POST 路径。自定义地址需通过服务本机或 SSH 隧道配置和试搜。</p>
+            <label>签名标识（{{ searchProviderForm.kind==='google' ? 'cpId' : 'traffic_identity' }}）
+              <input v-model.trim="searchProviderForm.auth_id" required maxlength="128" autocomplete="off">
+            </label>
+            <label>请求体 JSON（模板）<textarea v-model="searchProviderForm.paramsText" rows="9" spellcheck="false"></textarea></label>
+            <p class="hint">可填写接口支持的任意业务字段。运行时会填入实际 query{{ searchProviderForm.kind==='search_internal' ? '，并生成 sn' : '' }}；API Key 与签名标识请填在上方。</p>
+            <div class="provider-form-actions"><button type="button" @click="resetSearchProviderParams">重置为示例请求体</button></div>
+          </template>
+          <label>最大并发数<input v-model.number="searchProviderForm.max_concurrency" type="number" required min="1" max="64" step="1" aria-describedby="search-concurrency-hint"></label>
+          <p id="search-concurrency-hint" class="hint">同一检索服务在各批次中共用并发上限（默认 8）。达到上限时，新请求会等待空位。</p>
           <label class="provider-enabled"><input v-model="searchProviderForm.enabled" type="checkbox"> 启用</label>
+          <label>试搜关键词（可选）<input v-model.trim="searchProviderForm.query" maxlength="500" placeholder="留空使用默认测试词"></label>
           <div class="provider-form-actions">
             <button type="button" @click="testSearchProviderDraft"
               :disabled="searchProviderBusy || (!searchProviderForm.api_key && !searchProviderForm.id)">测试连通性</button>
             <button type="submit" class="primary" :disabled="searchProviderBusy">保存搜索服务</button>
           </div>
-          <p class="hint">试搜会发出一次 Tavily 请求，不会保存配置。编辑时不填新 Key，则测试已保存的 Key。</p>
+          <p class="hint">试搜只调用当前接口，不保存配置。不换类型或地址时，Key 留空可测试已保存的 Key。</p>
         </form>
       </div>
       <p v-if="searchProviderMessage" class="provider-message" role="status" :class="{err:searchProviderError,ok:!searchProviderError}">{{ searchProviderMessage }}</p>

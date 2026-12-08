@@ -74,11 +74,26 @@ python -m uvicorn auto_eval.web.server:app --host 0.0.0.0 --port 8502
 每个 Provider 可配置请求次数和时间窗口，评估或重跑时也可覆盖；默认每 1 秒最多 9 次，
 同一服务进程内按 Provider/API 作用域平滑共享限速。
 
-垂域问答的“评估配置 → 管理搜索服务”支持保存多组 Tavily API Key、停启用和测试连接。
-新增或编辑时可先点“测试连通性”，试搜一次，不保存配置。
-默认按优先级从小到大尝试，只有请求失败才切换；也可为本批次指定一组。
-网页配置保存后对新批次和重跑立即生效，进行中的批次沿用启动时的配置。
-没有启用网页配置时，继续使用 `config/judges.yaml` 和 `.env` 中的默认搜索源与 Key。
+垂域问答的“评估配置 → 管理搜索服务”支持多组 Tavily、内部检索（`search_internal`）及内部 Google 代理（`google`）。
+点“测试连通性”可用当前配置试搜一次，不保存配置。
+可在已保存的服务中设为默认，用“上移／下移”调整备用顺序。自动检索先尝试默认服务，失败后从上到下尝试其他已启用服务；
+未设默认时从第一个已启用服务开始。成功但无结果不切换；停用或删除默认服务后恢复按列表顺序查找。
+每个已保存的搜索服务可设置最大并发数（1–64，默认 8）。同一服务进程内，该服务的批量评估请求和连通性测试共用并发上限。
+满额时在当前接口的超时预算内等待空位；等待超时按请求失败处理。修改上限无需重启，也不会取消正在请求的检索。
+也可以为本批次指定一组或关闭检索（关闭的是 `web_search`，不影响 `fetch_page` 等独立工具）。
+网页配置保存后对新批次和重跑立即生效，进行中的批次沿用启动时的配置。没有保存过配置时沿用
+`config/judges.yaml` 和 `.env`；已保存的配置全部停用时，不回退到 YAML 检索。
+
+内部检索和内部 Google 代理可直接在 Web 填写完整 HTTP(S) 接口 URL（含 POST 路径）、API Key 和签名标识
+（`traffic_identity` 或 `cpId`），不需要预先配置环境变量。自定义地址需通过服务本机或 SSH 隧道配置和试搜；内部请求不跟随重定向。
+“请求体 JSON”是模板，例如 `{"from":"team","sregion":"cn","need_box_ids":[],"filters":{"language":"zh"}}`。
+按目标接口填写任意业务字段，包括嵌套参数；实际请求保留这些字段，覆盖 `query`（内部检索还会生成 `sn`），再按工具协议签名。
+不要把 Key 等敏感信息填入模板。Tavily 使用固定接口和请求格式，只需提供 Key。
+
+`AUTO_EVAL_SEARCH_CONFIG` 保留给旧 Web 地址绑定和 YAML/CLI，用法见
+[`config/search_providers.example.json`](config/search_providers.example.json)。使用 YAML/CLI 的内部检索或 Google 代理时，
+仍需对应 `legacy` 条目和环境变量 Key；旧名 `search_plan_internal` 和 `SEARCH_PLAN_INTERNAL_API_KEY` 继续兼容。
+
 搜索 Key 加密保存在 `runs/web_settings/search_providers.json`，不会返回给浏览器或写入任务历史。
 搜索和模型服务都属于全局管理配置，应仅向可信操作者开放评估台。
 
