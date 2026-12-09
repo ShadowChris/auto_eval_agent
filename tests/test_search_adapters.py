@@ -136,7 +136,9 @@ def test_web_crud_checks_endpoint_and_tests_the_draft_without_saving(deployment,
 def test_web_direct_url_uses_body_template_in_draft_and_runtime(store, monkeypatch, kind):
     # Direct profiles must not depend on the legacy deployment config, even if it is invalid.
     monkeypatch.setenv("AUTO_EVAL_SEARCH_CONFIG", "/missing-search-deployment.json")
-    client = TestClient(server.app, base_url="http://localhost", client=("127.0.0.1", 50000))
+    client = TestClient(server.app, base_url="https://eval.example.test", headers={
+        "Origin": "https://eval.example.test", "X-Forwarded-For": "192.0.2.1", "X-Forwarded-Proto": "https",
+    })
     path = "/api/search-providers"
     url = "https://search.example.test/api/search"
     body = {"extra": {"language": ["zh", "en"]}, "limit": 5}
@@ -161,22 +163,21 @@ def test_web_direct_url_uses_body_template_in_draft_and_runtime(store, monkeypat
     assert runtime.request("正式检索", 1, 5.0) == [{"title": "查证"}]
     assert calls == [(url, body, "team", query, FIXTURE_KEY) for query in ("试搜", "正式检索")]
 
+    updated = client.put(f"{path}/{provider_id}", json={**draft, "name": "直连", "api_key": "", "max_concurrency": 3})
+    assert updated.status_code == 200 and updated.json()["provider"]["max_concurrency"] == 3
     changed = {**draft, "base_url": "https://another.example.test/api/search", "api_key": ""}
     assert client.put(f"{path}/{provider_id}", json={**changed, "name": "直连"}).status_code == 422
     assert client.post(path + "/test", json={**changed, "provider_id": provider_id}).status_code == 422
     assert client.post(path, json={**draft, "name": "错误地址", "base_url": "https://search.example.test"}).status_code == 422
 
 
-def test_web_direct_url_rejects_remote_and_cross_origin_configuration(store):
+def test_web_search_settings_reject_browser_form_disguised_as_json(store):
     path = "/api/search-providers"
     draft = {"kind": "search_internal", "base_url": "http://search.example.test/api/search",
              "auth_id": "team", "api_key": FIXTURE_KEY}
-    remote = TestClient(server.app)
-    local = TestClient(server.app, base_url="http://localhost", client=("127.0.0.1", 50000))
-    assert remote.post(path, json={**draft, "name": "直连"}).status_code == 403
-    assert remote.post(path + "/test", json=draft).status_code == 403
-    assert local.post(path + "/test", json=draft, headers={"Origin": "https://untrusted.example.test"}).status_code == 403
-    assert local.post(path + "/test", json=draft, headers={"X-Forwarded-For": "192.0.2.1"}).status_code == 403
+    client = TestClient(server.app, headers={"Origin": "https://other.example.test", "Content-Type": "text/plain"})
+    assert client.post(path, content=json.dumps({**draft, "name": "direct"})).status_code == 415
+    assert client.post(path + "/test", content=json.dumps(draft)).status_code == 415
     assert not store.path.exists()
 
 
