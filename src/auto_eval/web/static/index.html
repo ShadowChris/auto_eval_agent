@@ -678,7 +678,7 @@
                 maxlength="2048" placeholder="https://search.example.com/api/search">
             </label>
             <p v-if="searchProviderForm.endpoint_id" class="hint">留空则沿用旧接口 {{ searchProviderForm.endpoint_id }}。</p>
-            <p class="hint">填写到实际 POST 路径。自定义地址需通过服务本机或 SSH 隧道配置和试搜。</p>
+            <p class="hint">填写完整的 POST 接口地址，并确保评估服务能访问该地址。</p>
             <label>签名标识（{{ searchProviderForm.kind==='google' ? 'cpId' : 'traffic_identity' }}）
               <input v-model.trim="searchProviderForm.auth_id" required maxlength="128" autocomplete="off">
             </label>

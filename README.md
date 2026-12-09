@@ -85,7 +85,7 @@ python -m uvicorn auto_eval.web.server:app --host 0.0.0.0 --port 8502
 `config/judges.yaml` 和 `.env`；已保存的配置全部停用时，不回退到 YAML 检索。
 
 内部检索和内部 Google 代理可直接在 Web 填写完整 HTTP(S) 接口 URL（含 POST 路径）、API Key 和签名标识
-（`traffic_identity` 或 `cpId`），不需要预先配置环境变量。自定义地址需通过服务本机或 SSH 隧道配置和试搜；内部请求不跟随重定向。
+（`traffic_identity` 或 `cpId`），不需要预先配置环境变量。配置和试搜沿用评估台的访问权限；检索由服务端发出，不跟随重定向。
 “请求体 JSON”是模板，例如 `{"from":"team","sregion":"cn","need_box_ids":[],"filters":{"language":"zh"}}`。
 按目标接口填写任意业务字段，包括嵌套参数；实际请求保留这些字段，覆盖 `query`（内部检索还会生成 `sn`），再按工具协议签名。
 不要把 Key 等敏感信息填入模板。Tavily 使用固定接口和请求格式，只需提供 Key。

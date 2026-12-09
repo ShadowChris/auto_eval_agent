@@ -6,7 +6,6 @@ import time
 from contextlib import nullcontext
 from dataclasses import dataclass
 from hashlib import sha256
-from ipaddress import ip_address
 from pathlib import Path
 from typing import Callable, Literal
 from uuid import uuid4
@@ -147,27 +146,6 @@ def _target(
     if not endpoint_id:
         raise ValueError("请填写完整接口 URL")
     return bind_search_target(deployment or load_search_deployment(), kind, endpoint_id, params, auth_id)
-
-
-def _is_local_config_request(request: Request) -> bool:
-    # There is no admin login in this service. Only accept new network targets
-    # through local access (including a local SSH tunnel), not a shared ingress.
-    def is_loopback(host: str) -> bool:
-        try:
-            return ip_address(host).is_loopback
-        except ValueError:
-            return False
-
-    if not request.client or not is_loopback(request.client.host):
-        return False
-    if request.url.hostname != "localhost" and not is_loopback(request.url.hostname or ""):
-        return False
-    if any(name in request.headers for name in ("forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto")):
-        return False
-    origin = request.headers.get("origin")
-    return request.headers.get("sec-fetch-site") != "cross-site" and (
-        origin is None or origin == f"{request.url.scheme}://{request.url.netloc}"
-    )
 
 
 class SearchProviderStore:
@@ -342,7 +320,7 @@ class SearchProviderStore:
         """Return resolved sources plus whether a saved search configuration exists."""
         return self._resolve(provider_id, for_test=False)
 
-    def draft(self, payload: SearchProviderTestPayload, *, allow_direct: bool) -> ResolvedSearchProvider:
+    def draft(self, payload: SearchProviderTestPayload) -> ResolvedSearchProvider:
         with STORE_LOCK:
             previous = None
             if payload.provider_id:
@@ -352,8 +330,6 @@ class SearchProviderStore:
             existing = self._public(previous) if previous else {}
             kind = payload.kind or existing.get("kind", "tavily")
             base_url = payload.base_url.strip() if payload.base_url is not None else existing.get("base_url", "")
-            if base_url and not allow_direct:
-                raise PermissionError("自定义接口 URL 请通过服务本机或 SSH 隧道配置和试搜")
             endpoint_id = "" if base_url else (
                 payload.endpoint_id if payload.endpoint_id is not None else existing.get("endpoint_id", "")
             )
@@ -378,9 +354,16 @@ class SearchProviderStore:
 def create_search_provider_router(get_store: Callable[[], SearchProviderStore]) -> APIRouter:
     router = APIRouter(prefix="/api/search-providers")
 
+    async def read_settings_json(request: Request) -> object:
+        # Like the model-provider routes, do not treat a cross-origin browser form as JSON.
+        content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+        if "origin" in request.headers and content_type != "application/json":
+            raise HTTPException(415, "搜索服务配置须使用 application/json")
+        return await request.json()
+
     async def read_payload(request: Request) -> SearchProviderPayload:
         try:
-            return SearchProviderPayload.model_validate(await request.json())
+            return SearchProviderPayload.model_validate(await read_settings_json(request))
         except ValueError:
             # Do not expose Pydantic's raw input in a credential endpoint.
             raise HTTPException(422, "搜索服务配置无效，请检查类型、名称、API Key 和最大并发数（1–64）") from None
@@ -399,8 +382,6 @@ def create_search_provider_router(get_store: Callable[[], SearchProviderStore]) 
 
     async def save_provider(request: Request, provider_id: str | None = None) -> dict:
         payload = await read_payload(request)
-        if payload.base_url.strip() and not _is_local_config_request(request):
-            raise HTTPException(403, "自定义接口 URL 请通过服务本机或 SSH 隧道配置和试搜")
         try:
             return {"provider": await run_in_threadpool(get_store().save, payload, provider_id)}
         except KeyError as exc:
@@ -485,15 +466,13 @@ def create_search_provider_router(get_store: Callable[[], SearchProviderStore]) 
     @router.post("/test")
     async def test_draft(request: Request) -> dict:
         try:
-            payload = SearchProviderTestPayload.model_validate(await request.json())
+            payload = SearchProviderTestPayload.model_validate(await read_settings_json(request))
         except ValueError:
             raise HTTPException(422, "无效的检索测试配置，请检查 API Key 和请求体 JSON。") from None
         try:
-            provider = await run_in_threadpool(get_store().draft, payload, allow_direct=_is_local_config_request(request))
+            provider = await run_in_threadpool(get_store().draft, payload)
         except KeyError:
             raise HTTPException(404, "搜索服务不存在") from None
-        except PermissionError as exc:
-            raise HTTPException(403, str(exc)) from None
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
         return await run_in_threadpool(probe, provider, payload.query)
