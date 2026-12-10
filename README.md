@@ -97,6 +97,16 @@ python -m uvicorn auto_eval.web.server:app --host 0.0.0.0 --port 8502
 搜索 Key 加密保存在 `runs/web_settings/search_providers.json`，不会返回给浏览器或写入任务历史。
 搜索和模型服务都属于全局管理配置，应仅向可信操作者开放评估台。
 
+**事实性校验**是与任务类、垂域问答并列的独立工作区。每行可粘贴 `query ||| answer`，也可上传含
+`query`、`answer` 和可选 `context` 的 JSONL。API 使用 `POST /api/eval`，传入 `mode: "fact_check"` 与 `items`，
+随后通过 `/api/eval/{task_id}/stream` 接收逐题结果。`question`、`回复内容` 和交互时间／地点字段沿用垂域问答的输入别名。
+它复用现有模型与检索工具，使用轻量单裁判，不做垂域分类或打分。结果包含 `relevance`（`relevant` / `partial` / `irrelevant`）、
+`truthfulness`（`ok` 核验通过 / `nok` 有事实错误 / `unclear` 无法确认 / `na` 不适用）、两维理由、`rationale`、待核验事实与证据。
+只有所有事实都得到支持才判 `ok`；任何事实被有效证据反驳则判 `nok`；缺证或未核完不当成错误。三种适用结果的占比使用同一分母，不含 `na` 或技术失败。
+裁判明细少于其识别的事实条数时，不会判为 `ok`。无法安全解析的输出分别记录为 JSON 语法或字段校验失败，不当成 `unclear`。
+该模式共用检索服务与并发上限，支持历史、重跑及 JSON／JSONL／CSV／XLSX 导出。
+逐题结果下的「检索记录」默认折叠，可查看 `web_search` 的调用次数、关键词及返回的链接和摘要。
+
 **终止**：在该终端按 `Ctrl+C`。
 
 > 端口被占（进程没清干净）时强制清理 8502：

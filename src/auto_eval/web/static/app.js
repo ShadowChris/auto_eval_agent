@@ -117,6 +117,7 @@ createApp({
     ];
     const modeLabels = {
       single: "垂域问答类",
+      fact_check: "事实性校验",
       compare: "两回答对比",
       online: "接模型在线评估",
       process: "过程盲评(含轨迹)",
@@ -134,6 +135,30 @@ createApp({
         : modeLabel(item?.mode);
     }
     const mode = ref("operation");
+    const hasSearchSettings = computed(() => ["single", "fact_check"].includes(mode.value));
+    const factRelevanceLabels = { relevant: "相关", partial: "部分相关", irrelevant: "不相关" };
+    const factTruthfulnessLabels = { ok: "核验通过", nok: "有事实错误", unclear: "无法确认", na: "不适用" };
+    const factFindingLabels = { supported: "有证据支持", contradicted: "有明确反证", unclear: "无法确认" };
+    const factReasonLabels = {
+      wrong_entity: "对象错误", wrong_time_or_version: "时间或版本错误", wrong_number: "数值错误",
+      fact_error: "其他事实错误", ambiguous_reference: "指代不明", source_conflict: "来源冲突",
+      missing_evidence: "证据缺失", not_checked: "未核完",
+    };
+    const factSearchStatusLabels = { empty: "未返回命中条目", timeout: "检索超时", error: "检索失败", invalid_query: "无效关键词" };
+    function factSearchCalls(row) {
+      if (Array.isArray(row.search_calls)) return row.search_calls;
+      const calls = [];
+      for (const trace of row.tool_trace || []) {
+        const search = /^search\[([\s\S]*)\]→(\d+)条$/.exec(trace);
+        if (search) {
+          const count = Number(search[2]);
+          calls.push({ query: search[1], status: count ? "ok" : "empty", legacyHitCount: count });
+        } else if (/^web_search\(/.test(trace)) {
+          calls.push({ query: "", status: trace.endsWith("=超时") ? "timeout" : "error" });
+        }
+      }
+      return calls;
+    }
     const searchProviders = ref([]);
     const searchKindLabels = { tavily: "Tavily", search_internal: "内部检索", google: "内部 Google 代理" };
     const searchParamTemplates = {
@@ -197,8 +222,8 @@ createApp({
     const models = ref([]);
     const selectedJudges = ref([]);
     const visibleJudges = computed(() => {
-      if (!["operation", "operation_multi_group"].includes(mode.value)) return judges.value;
-      const judge = terminalUserJudge();
+      if (!["operation", "operation_multi_group", "fact_check"].includes(mode.value)) return judges.value;
+      const judge = terminalUserJudge() || (mode.value === "fact_check" ? judges.value[0] : null);
       return judge ? [judge] : [];
     });
     const visualJudge = ref("");  // rich_content_quality 模式：挂卡识别裁判
@@ -467,6 +492,7 @@ createApp({
       () =>
         ({
           single: "每行一题：query [||| @context: 背景] ||| answer [||| competitor] [||| reference]。上传 JSONL 时，支持「回复内容」补充回答，以及「开始时间节点」「位置信息」补充背景。",
+          fact_check: "每行一题：query [||| @context: 背景] ||| answer，也可上传 JSONL。只评相关性和真实性；背景可包含交互时间和地点。",
           compare: "每行一题：query [||| @context: 背景] ||| answerA ||| answerB [||| reference]",
           online: "每行一题：query [||| @context: 背景] [||| reference]   （后端现场调模型生成回答，再盲评）",
           process: "每行一题：query [||| @context: 背景] ||| answer ||| trace [||| reference]",
@@ -480,6 +506,7 @@ createApp({
       () =>
         ({
           single: "附近有什么餐厅？ ||| @context: 当前时间19:00，地点上海人民广场 ||| 推荐南京大牌档\n中国最长的河流？ ||| 长江",
+          fact_check: "一小时有多少分钟？ ||| 一小时有 60 分钟。\n写一句以雨为主题的诗。 ||| 雨在窗前轻轻写信。",
           compare: "附近有什么餐厅？ ||| @context: 当前时间19:00，地点上海人民广场 ||| 回答A ||| 回答B\n推荐一部科幻电影 ||| 星际穿越 ||| 流浪地球",
           online: "附近有什么餐厅？ ||| @context: 当前时间19:00，地点上海人民广场\n计算 17 × 24 等于多少？",
           process: "规划回家路线 ||| @context: 当前位于上海人民广场，目的地徐家汇 ||| 最终回答 ||| 推理轨迹\n某函数是否正确？ ||| 正确 ||| def f(n): return 1 if n<=1 else n*f(n-1)",
@@ -494,6 +521,7 @@ createApp({
       if (!items.value.length) return [];
       const keys = ["query", "context"];
       if (mode.value === "single") keys.push("answer", "reference");
+      else if (mode.value === "fact_check") keys.push("answer");
       else if (mode.value === "compare") keys.push("answer_a", "answer_b", "reference");
       else if (mode.value === "process") keys.push("answer", "trace", "reference");
       else keys.push("reference");
@@ -1151,6 +1179,11 @@ createApp({
       const contextCols = results.value.some((r) => r.context != null && r.context !== "")
         ? [{ key: "context", label: "背景" }]
         : [];
+      if (mode.value === "fact_check") return [
+        { key: "item_id", label: "题号（ID）" }, { key: "query", label: "题目" }, ...contextCols,
+        { key: "answer", label: "回答" }, { key: "relevance", label: "相关性" }, { key: "truthfulness", label: "真实性" },
+        { key: "rationale", label: "综合理由" }, { key: "latency_s", label: "耗时" },
+      ];
       const queryImageCols = results.value.some((r) => Number(r.query_image_count || 0) > 0)
         ? [{ key: "query_image_count", label: "用户图片" }]
         : [];
@@ -1284,7 +1317,7 @@ createApp({
     function columnWidth(c) {
       const compact = c.rubricDim
         || [
-          "correctness", "winner", "total", "used_search", "truncated", "arbitrated",
+          "correctness", "winner", "total", "used_search", "truncated", "arbitrated", "relevance", "truthfulness",
           "agree", "latency_s", "bidirectional_consistent", "is_low_level", "frame_count",
           "execution_routes",
           "card_presence", "card_count", "superlink_presence",
@@ -1337,6 +1370,13 @@ createApp({
 
     const filteredResults = computed(() => {
       const q = resultQuery.value.trim().toLowerCase();
+      if (mode.value === "fact_check") return results.value.filter((r) => {
+        if (correctnessFilter.value && r.truthfulness !== correctnessFilter.value) return false;
+        if (problemDimFilter.value && r.relevance !== problemDimFilter.value) return false;
+        return !q || [r.item_id, r.query, r.context, r.answer, r.rationale, r.error,
+          ...(r.facts || []).map((fact) => `${fact.fact} ${fact.reason} ${factReasonLabels[fact.reason_code] || ""}`),
+        ].join(" ").toLowerCase().includes(q);
+      });
       if (isMultiGroupMode.value) {
         return results.value.filter((result) => {
           const groupResults = result.group_results || [];
@@ -1583,7 +1623,7 @@ createApp({
     }
 
     function defaultJudgeSelection(targetMode) {
-      if (["single", "operation", "operation_multi_group", "rich_content"].includes(targetMode)) {
+      if (["single", "fact_check", "operation", "operation_multi_group", "rich_content"].includes(targetMode)) {
         const endUserJudge = terminalUserJudge();
         if (endUserJudge) return [endUserJudge.name];
       }
@@ -1678,11 +1718,11 @@ createApp({
     }
 
     function evaluationPageForMode(key) {
-      return key === "single" ? "single" : "evaluation";
+      return ["single", "fact_check"].includes(key) ? key : "evaluation";
     }
 
     function openEvaluationPage(key) {
-      if (key === "single" || mode.value === "single") switchMode(key);
+      if (evaluationPageForMode(key) !== "evaluation" || evaluationPageForMode(mode.value) !== "evaluation") switchMode(key);
       workspacePage.value = evaluationPageForMode(key);
     }
 
@@ -1702,7 +1742,7 @@ createApp({
       r.onload = () => {
         fileText.value = r.result;
         text.value = r.result;
-        isJsonl.value = true;
+        isJsonl.value = mode.value !== "fact_check" || !f.name.toLowerCase().endsWith(".txt");
       };
       r.readAsText(f, "utf-8");
     }
@@ -2285,7 +2325,7 @@ createApp({
               model: selectedProviderModel.value,
             },
           } : {}),
-          ...(mode.value === "single" && selectedSearchProviderId.value ? {
+          ...(hasSearchSettings.value && selectedSearchProviderId.value ? {
             search_provider_id: selectedSearchProviderId.value,
           } : {}),
           concurrency: concurrency.value,
@@ -2564,6 +2604,7 @@ createApp({
       return r.na_dimensions && r.na_dimensions.includes(dim);
     }
     function cellTitle(r, c) {
+      if (c.key === "relevance" || c.key === "truthfulness") return r[c.key + "_reason"] || "";
       // 维度列 hover 显示该维度的打分理由（rubric_reasons）；N/A 维度显示"不适用"
       if (c.rubricDim && isNA(r, c.rubricDim)) {
         return "[不适用] " + (r.rubric_reasons && r.rubric_reasons[c.rubricDim]
@@ -2594,6 +2635,8 @@ createApp({
       if (c.key === "evaluation_status") return ({ not_evaluated: "待评估", done: "已评估", error: "失败" })[r[c.key]] || "—";
       if (c.key === "preparation_status") return r.error ? "失败" : r[c.key] === "ready" ? "已完成" : "—";
       const v = r[c.key];
+      if (c.key === "relevance") return factRelevanceLabels[v] || "—";
+      if (c.key === "truthfulness") return factTruthfulnessLabels[v] || "—";
       if (c.rubricDim) {
         if (isNA(r, c.rubricDim)) return "N/A";
         return r.rubric && r.rubric[c.rubricDim] != null ? r.rubric[c.rubricDim] : "";
@@ -3740,7 +3783,7 @@ createApp({
         barChartRefs.value = [];
         const options = d.options || {};
         loadedTaskOptions.value = options;
-        if (mode.value === "single") selectedSearchProviderId.value = options.search_provider_id || "";
+        if (hasSearchSettings.value) selectedSearchProviderId.value = options.search_provider_id || "";
         forkKeyframeVersion.value = options.keyframe_version || "";
         forkStandardVersion.value = options.standard_version || "";
         executionMode.value = options.execution_mode || "full";
@@ -4013,7 +4056,7 @@ createApp({
             item_indices: indices,
             judge_backend: rerunBackend,
             request_rate_limit: requestRateLimit,
-            ...(mode.value === "single" ? { search_provider_id: selectedSearchProviderId.value } : {}),
+            ...(hasSearchSettings.value ? { search_provider_id: selectedSearchProviderId.value } : {}),
           }),
         });
       } catch (error) {
@@ -4194,7 +4237,7 @@ createApp({
     }
 
     watch(mode, current => {
-      if (current === "single") runSearchProviderAction(refreshSearchProviders);
+      if (["single", "fact_check"].includes(current)) runSearchProviderAction(refreshSearchProviders);
       else {
         searchManagerOpen.value = false;
         editSearchProvider();
@@ -4610,7 +4653,7 @@ createApp({
 
     return {
       workspacePage, operationPages, openEvaluationPage, openOperationPage,
-      mode, modeLabel, historyModeLabel, isVideoMode, isMultiGroupMode, text, items, errors, judges, visibleJudges, models, selectedJudges, visualJudge, selectedModel, datasetName,
+      mode, modeLabel, historyModeLabel, isVideoMode, isMultiGroupMode, hasSearchSettings, factRelevanceLabels, factTruthfulnessLabels, factFindingLabels, factReasonLabels, factSearchCalls, factSearchStatusLabels, text, items, errors, judges, visibleJudges, models, selectedJudges, visualJudge, selectedModel, datasetName,
       llmProviders, selectedProviderId, selectedProviderModel, selectedProvider,
       defaultProviderBackend, providerDefaultBusy, selectedProviderIsDefault,
       defaultJudgeBaseUrl, defaultJudgeModel,

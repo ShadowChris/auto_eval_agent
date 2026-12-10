@@ -38,11 +38,12 @@
   <h1>auto_eval 评估台 <small>批量输入 query · 批量输出评估结果</small></h1>
 
   <nav class="workspace-tabs" aria-label="评测工作区">
-    <button type="button" :class="{active: workspacePage!=='single'}" :aria-pressed="workspacePage!=='single'" @click="openEvaluationPage('operation')">任务类</button>
+    <button type="button" :class="{active: workspacePage!=='single' && workspacePage!=='fact_check'}" :aria-pressed="workspacePage!=='single' && workspacePage!=='fact_check'" @click="openEvaluationPage('operation')">任务类</button>
     <button type="button" :class="{active: workspacePage==='single'}" :aria-pressed="workspacePage==='single'" @click="openEvaluationPage('single')">垂域问答类</button>
+    <button type="button" :class="{active: workspacePage==='fact_check'}" :aria-pressed="workspacePage==='fact_check'" @click="openEvaluationPage('fact_check')">事实性校验</button>
   </nav>
 
-  <nav v-show="workspacePage!=='single'" class="operation-tabs" aria-label="任务类功能">
+  <nav v-show="workspacePage!=='single' && workspacePage!=='fact_check'" class="operation-tabs" aria-label="任务类功能">
     <button
       v-for="page in operationPages" :key="page.key" type="button"
       :class="{active: workspacePage===page.key}" :aria-current="workspacePage===page.key ? 'page' : null"
@@ -50,7 +51,7 @@
     >{{ page.label }}</button>
   </nav>
 
-  <div v-show="workspacePage==='evaluation' || workspacePage==='single'">
+  <div v-show="['evaluation','single','fact_check'].includes(workspacePage)">
 
   <details class="history-section">
     <summary>历史记录 · 全部模式（{{ historyTotal }}）<button @click.stop="loadHistory" :disabled="loadingHistory" style="margin-left:8px">刷新</button></summary>
@@ -482,7 +483,7 @@
     <div v-else>
       <textarea v-model="text" rows="7" :placeholder="placeholder"></textarea>
       <div class="row">
-        <input type="file" @change="onFile" accept=".jsonl,.txt,.csv,.json">
+        <input type="file" @change="onFile" :accept="mode==='fact_check' ? '.jsonl,.txt' : '.jsonl,.txt,.csv,.json'">
         <button @click="doParse" :disabled="!text">解析预览</button>
         <span v-if="errors.length" class="err">⚠ {{ errors.length }} 处解析错误（见控制台）</span>
         <span v-if="items.length" class="ok">✓ 识别 {{ items.length }} 题</span>
@@ -522,9 +523,10 @@
     <div class="row">
       <span class="lbl">裁判：</span>
       <label v-for="j in visibleJudges" class="chip">
-        <input type="checkbox" :value="j.name" v-model="selectedJudges" :disabled="mode==='operation' || mode==='operation_multi_group'"> {{ j.display || j.name }}
+        <input type="checkbox" :value="j.name" v-model="selectedJudges" :disabled="['operation','operation_multi_group','fact_check'].includes(mode)"> {{ j.display || j.name }}
       </label>
       <span v-if="mode==='operation' || mode==='operation_multi_group'" class="hint">任务类固定使用终端用户裁判</span>
+      <span v-if="mode==='fact_check'" class="hint">使用单裁判，只判相关性和真实性；所有待核验事实都有证据支持才算核验通过。</span>
     </div>
     <div class="row" v-if="mode==='rich_content_quality'">
       <span class="lbl">挂卡识别裁判：</span>
@@ -620,7 +622,7 @@
       <p v-if="providerMessage" class="provider-message" :class="{err:providerError,ok:!providerError}">{{ providerMessage }}</p>
     </div>
     </template>
-    <template v-if="mode==='single'">
+    <template v-if="hasSearchSettings">
       <div class="row">
         <label>检索工具：
           <select v-model="selectedSearchProviderId" :disabled="searchProviderBusy">
@@ -632,7 +634,7 @@
           </select>
         </label>
         <button type="button" @click="searchManagerOpen=!searchManagerOpen">管理搜索服务</button>
-        <span class="hint">仅在垂域问答裁判调用联网搜索时使用。</span>
+        <span class="hint">垂域问答和事实性校验共用检索服务配置，只在裁判调用搜索时使用。</span>
       </div>
       <div v-if="searchManagerOpen" class="provider-manager" aria-label="搜索服务管理">
         <div class="provider-list">
@@ -916,6 +918,23 @@
       <span v-if="summary.solved_ok_rate!=null">OK率 {{ (summary.solved_ok_rate*100).toFixed(0) }}%</span>
       <span v-if="summary.needs_review_count">需人工复核 {{ summary.needs_review_count }} 条</span>
     </div>
+    <div v-if="mode==='fact_check' && summary?.truthfulness_counts" class="summary">
+      <span v-for="(label,key) in factRelevanceLabels" :key="key">{{ label }} {{ summary.relevance_counts?.[key] || 0 }}</span>
+    </div>
+    <div v-if="mode==='fact_check' && summary?.truthfulness_counts" class="summary">
+      <span v-for="(label,key) in factTruthfulnessLabels" :key="key">
+        {{ label }} {{ summary.truthfulness_counts[key] || 0 }}
+        <template v-if="summary.truthfulness_rates?.[key] != null">（{{ (summary.truthfulness_rates[key]*100).toFixed(1) }}%）</template>
+      </span>
+      <span class="hint">占比以 {{ summary.truthfulness_applicable }} 条适用结果为分母，不含不适用和技术失败。</span>
+    </div>
+    <details v-if="mode==='fact_check' && Object.keys(summary?.reason_counts || {}).length">
+      <summary>查看核验问题分布</summary>
+      <div class="summary">
+        <span v-for="(count,key) in summary.reason_counts" :key="key">{{ factReasonLabels[key] || key }} {{ count }} 题</span>
+        <span class="hint">同一题可有多种原因，同一种原因只计一次。</span>
+      </div>
+    </details>
     <details
       v-if="mode==='operation' && !isMultiGroupMode && taskId"
       class="dataset-maintenance"
@@ -1248,7 +1267,7 @@
       </div>
     </div>
     <div v-else ref="resultBrowser" class="result-browser">
-      <div v-if="mode!=='compare'" class="skill-tabs">
+      <div v-if="mode!=='compare' && mode!=='fact_check'" class="skill-tabs">
         <button v-for="s in skillTabs" :key="s.key" :class="{active:activeSkill===s.key}" @click="selectSkill(s.key)">
           {{ s.label }} {{ s.count }}
         </button>
@@ -1264,7 +1283,17 @@
       </div>
       <div class="result-filters">
         <input v-model="resultQuery" @input="resetResultPage" placeholder="搜索题号、query、context、回答或理由">
-        <select v-if="mode!=='compare' && mode!=='rich_content' && loadedTaskOptions.execution_mode!=='extract_only'" v-model="correctnessFilter" @change="resetResultPage">
+        <template v-if="mode==='fact_check'">
+          <select v-model="problemDimFilter" @change="resetResultPage" aria-label="按相关性筛选">
+            <option value="">全部相关性</option>
+            <option v-for="(label,key) in factRelevanceLabels" :key="key" :value="key">{{ label }}</option>
+          </select>
+          <select v-model="correctnessFilter" @change="resetResultPage" aria-label="按真实性筛选">
+            <option value="">全部真实性</option>
+            <option v-for="(label,key) in factTruthfulnessLabels" :key="key" :value="key">{{ label }}</option>
+          </select>
+        </template>
+        <select v-else-if="mode!=='compare' && mode!=='rich_content' && loadedTaskOptions.execution_mode!=='extract_only'" v-model="correctnessFilter" @change="resetResultPage">
           <option value="">全部判定</option>
           <template v-if="mode==='operation'">
             <option value="ok">完成</option>
@@ -1278,11 +1307,11 @@
             <option value="unclear">不清楚</option>
           </template>
         </select>
-        <select v-if="mode!=='compare' && mode!=='rich_content' && loadedTaskOptions.execution_mode!=='extract_only'" v-model="problemDimFilter" @change="resetResultPage">
+        <select v-if="mode!=='fact_check' && mode!=='compare' && mode!=='rich_content' && loadedTaskOptions.execution_mode!=='extract_only'" v-model="problemDimFilter" @change="resetResultPage">
           <option value="">全部维度</option>
           <option v-for="d in rubricDims" :key="d" :value="d">{{ d }}存在问题</option>
         </select>
-        <span v-if="problemDimFilter" class="active-filter">
+        <span v-if="mode!=='fact_check' && problemDimFilter" class="active-filter">
           正在查看「{{ problemDimFilter }}」问题题目
           <button @click="clearDimensionDrillDown">清除</button>
         </span>
@@ -1417,7 +1446,53 @@
                 </td>
               </tr>
               <tr v-if="r.error" class="result-error-detail"><td colspan="99">评估失败：{{ r.error }}</td></tr>
-              <tr v-if="r.tool_trace && r.tool_trace.length" class="trace">
+              <tr v-if="mode==='fact_check' && (r.truthfulness || r.search_calls?.length)" class="fact-detail-row">
+                <td colspan="99">
+                  <details v-if="r.truthfulness">
+                    <summary>查看判定理由与证据（{{ r.facts?.length || 0 }} 条待核验事实）</summary>
+                    <p><strong>相关性：</strong>{{ r.relevance_reason }}</p>
+                    <p><strong>真实性：</strong>{{ r.truthfulness_reason }}</p>
+                    <ul v-if="r.facts?.length">
+                      <li v-for="(fact,index) in r.facts" :key="index">
+                        <strong>{{ fact.fact }}</strong>：{{ factFindingLabels[fact.status] }} · {{ fact.reason }}
+                        <span v-if="factReasonLabels[fact.reason_code]">（{{ factReasonLabels[fact.reason_code] }}）</span>
+                        <ul v-if="fact.citations?.length">
+                          <li v-for="citation in fact.citations" :key="citation.evidence_id + citation.quote">{{ citation.evidence_id }}：「{{ citation.quote }}」</li>
+                        </ul>
+                      </li>
+                    </ul>
+                    <ul v-if="r.evidence?.length">
+                      <li v-for="source in r.evidence" :key="source.id">
+                        <strong>{{ source.id }}</strong> ·
+                        <a v-if="source.url && /^https?:\/\//i.test(source.url)" :href="source.url" target="_blank" rel="noopener noreferrer">{{ source.title || source.url }}</a>
+                        <span v-else>{{ source.title }}</span>：{{ source.excerpt }}
+                      </li>
+                    </ul>
+                    <p v-if="r.truncated" class="hint">达到查证轮次上限，按已取得的证据判定。</p>
+                    <p v-if="r.tool_trace?.length" class="hint">查证轨迹：{{ r.tool_trace.join(' ｜ ') }}</p>
+                  </details>
+                  <details>
+                    <summary>检索记录 · web_search 调用 {{ factSearchCalls(r).length }} 次</summary>
+                    <p v-if="!factSearchCalls(r).length" class="hint">本题未调用 web_search。</p>
+                    <ol v-else class="fact-search-list">
+                      <li v-for="(call,callIndex) in factSearchCalls(r)" :key="callIndex">
+                        <strong>关键词：</strong>{{ call.query || '未记录' }}
+                        <span class="hint"> · {{ call.status==='ok' ? `命中 ${call.hits?.length ?? call.legacyHitCount} 条` : factSearchStatusLabels[call.status] }}</span>
+                        <p v-if="call.legacyHitCount > 0" class="hint">这条历史记录仅保存了关键词和命中数。</p>
+                        <ul v-if="call.hits?.length">
+                          <li v-for="(hit,hitIndex) in call.hits" :key="hitIndex">
+                            <a v-if="hit.url && /^https?:\/\//i.test(hit.url)" :href="hit.url" target="_blank" rel="noopener noreferrer">{{ hit.title || hit.url }}</a>
+                            <span v-else>{{ hit.title }}</span>
+                            <span v-if="hit.provider" class="hint"> · {{ hit.provider }}</span>
+                            <p v-if="hit.excerpt">{{ hit.excerpt }}</p>
+                          </li>
+                        </ul>
+                      </li>
+                    </ol>
+                  </details>
+                </td>
+              </tr>
+              <tr v-if="mode!=='fact_check' && r.tool_trace && r.tool_trace.length" class="trace">
                 <td colspan="99">🔍 裁判查证轨迹：{{ r.tool_trace.join('  |  ') }}</td>
               </tr>
             </template>
