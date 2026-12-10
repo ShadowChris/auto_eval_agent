@@ -9,8 +9,10 @@
 from __future__ import annotations
 
 import ast
+import ipaddress
 import operator
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -19,7 +21,7 @@ from urllib.parse import quote
 
 import httpx
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Callable
+from typing import Callable, TypedDict, TypeVar
 from pydantic import SecretStr
 
 from .search_adapters import canonical_search_kind, legacy_search_target, load_search_deployment, request_internal_search
@@ -182,7 +184,15 @@ _SEARCH_FUNCS = {
 }
 
 
-_SEARCH_CACHE: dict[str, tuple[float, list[str]]] = {}
+class SearchHit(TypedDict):
+    provider: str
+    title: str
+    url: str
+    snippet: str
+
+
+_SearchResult = TypeVar("_SearchResult", str, SearchHit)
+_SEARCH_CACHE: dict[str, tuple[float, list[str] | list[SearchHit]]] = {}
 _SEARCH_TTL = 3600  # 秒，相同 query 在 TTL 内复用结果（去重，省 API 调用）
 
 
@@ -208,6 +218,15 @@ def _format_search_result(provider: str, item: dict) -> str:
     return f"[{provider}] {title}：{snippet}" if title else f"[{provider}] {snippet}"
 
 
+def _search_hit(provider: str, item: dict) -> SearchHit:
+    return {
+        "provider": provider,
+        "title": str(item.get("title") or "").strip(),
+        "url": str(item.get("url") or "").strip(),
+        "snippet": str(item.get("snippet") or "").strip(),
+    }
+
+
 def managed_tavily_search(
     query: str, *, sources: tuple[tuple[str, SecretStr], ...], topk: int,
 ) -> list[str]:
@@ -225,9 +244,22 @@ SearchRequest = Callable[[str, int, float], list[dict]]
 def managed_search(
     query: str, *, sources: tuple[tuple[str, str, SearchRequest], ...], topk: int,
 ) -> list[str]:
+    return _managed_search(query, sources, topk, _format_search_result, "managed")
+
+
+def managed_search_hits(
+    query: str, *, sources: tuple[tuple[str, str, SearchRequest], ...], topk: int,
+) -> list[SearchHit]:
+    return _managed_search(query, sources, topk, _search_hit, "managed-hits")
+
+
+def _managed_search(
+    query: str, sources: tuple[tuple[str, str, SearchRequest], ...], topk: int,
+    formatter: Callable[[str, dict], _SearchResult], namespace: str,
+) -> list[_SearchResult]:
     """Try enabled instances in priority order; retry errors, not successful empty results."""
     revisions = tuple((kind, revision) for kind, revision, _ in sources)
-    cache_key = f"managed:{revisions}:{query}:{topk}"
+    cache_key = f"{namespace}:{revisions}:{query}:{topk}"
     now = time.monotonic()
     cached = _SEARCH_CACHE.get(cache_key)
     if cached and now - cached[0] < _SEARCH_TTL:
@@ -240,7 +272,7 @@ def managed_search(
             break
         try:
             items = request(query, topk, remaining / (len(sources) - index))
-            results = [_format_search_result(kind, item) for item in items]
+            results = [formatter(kind, item) for item in items]
         except Exception:
             continue
         _SEARCH_CACHE[cache_key] = (now, results)
@@ -254,12 +286,23 @@ def web_search(query: str, providers=None, topk: int = 3) -> list[str]:
 
     providers: str | list[str]（tavily/serpapi/bing）；配几个用几个，缺 key 的源自动跳过。
     """
+    return _web_search(query, providers, topk, _format_search_result, "")
+
+
+def web_search_hits(query: str, providers=None, topk: int = 3) -> list[SearchHit]:
+    return _web_search(query, providers, topk, _search_hit, "hits:")
+
+
+def _web_search(
+    query: str, providers, topk: int,
+    formatter: Callable[[str, dict], _SearchResult], cache_prefix: str,
+) -> list[_SearchResult]:
     if isinstance(providers, str):
         providers = [providers]
     providers = list(dict.fromkeys(canonical_search_kind(p) for p in (providers or []) if p))
     if not providers:
         return []
-    ck = f"{','.join(sorted(providers))}:{query}:{topk}"
+    ck = f"{cache_prefix}{','.join(sorted(providers))}:{query}:{topk}"
     now = time.monotonic()
     # Deployment-owned legacy profiles can change without updating YAML.
     cacheable = not {"search_internal", "google"}.intersection(providers)
@@ -300,20 +343,52 @@ def web_search(query: str, providers=None, topk: int = 3) -> list[str]:
         if len(merged) >= limit:
             break
     # 格式化为字符串（带来源标注 [tavily]/[bing]，便于裁判判断出处权威性）
-    out = [_format_search_result(p, item) for p, item in merged]
+    out = [formatter(p, item) for p, item in merged]
     if cacheable:
         _SEARCH_CACHE[ck] = (now, out)
     return out
 
 
-def fetch_page(url: str, max_chars: int = 2000) -> str:
+def _fetch_public_page(url: str) -> str:
+    dest = httpx.URL(url)
+    if dest.scheme not in {"http", "https"} or not dest.host or dest.userinfo or dest.port not in (None, 80, 443):
+        raise ValueError("只允许公开 HTTP(S) 网页")
+    port = dest.port or (443 if dest.scheme == "https" else 80)
+    addresses = socket.getaddrinfo(dest.host, port, type=socket.SOCK_STREAM)
+    resolved = [ipaddress.ip_address(row[4][0]) for row in addresses]
+    if not resolved or any(not address.is_global or address.is_multicast for address in resolved):
+        raise ValueError("只允许公开 HTTP(S) 网页")
+    # Connect to the IP we vetted; retain the hostname for TLS verification and the Host header.
+    request = httpx.Request(
+        "GET", dest.copy_with(host=str(resolved[0])),
+        headers={"Host": dest.netloc.decode("ascii"), "Accept-Encoding": "identity", "User-Agent": "Mozilla/5.0 (auto-eval-agent)"},
+        extensions={"sni_hostname": dest.raw_host.decode("ascii")},
+    )
+    with httpx.Client(timeout=8.0, trust_env=False, follow_redirects=False) as client:
+        response = client.send(request, stream=True)
+        try:
+            response.raise_for_status()
+            content = bytearray()
+            for chunk in response.iter_bytes(chunk_size=16384):
+                content.extend(chunk)
+                if len(content) >= 256 * 1024:
+                    break
+            return content.decode(response.encoding or "utf-8", errors="replace")
+        finally:
+            response.close()
+
+
+def fetch_page(url: str, max_chars: int = 2000, *, public_only: bool = False) -> str:
     try:
-        r = httpx.get(
-            url, timeout=15.0, follow_redirects=True,
-            headers={"User-Agent": "Mozilla/5.0 (auto-eval-agent)"},
-        )
-        r.raise_for_status()
-        text = r.text
+        if public_only:
+            text = _fetch_public_page(url)
+        else:
+            r = httpx.get(
+                url, timeout=15.0, follow_redirects=True,
+                headers={"User-Agent": "Mozilla/5.0 (auto-eval-agent)"},
+            )
+            r.raise_for_status()
+            text = r.text
         import re
         text = re.sub(r"<script.*?</script>", " ", text, flags=re.DOTALL | re.IGNORECASE)
         text = re.sub(r"<style.*?</style>", " ", text, flags=re.DOTALL | re.IGNORECASE)

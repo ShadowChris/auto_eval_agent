@@ -48,8 +48,8 @@ from ..query_images import attachment_image_fields
 from ..report.operation import OPERATION_REPORT_ASSETS, build_operation_report_html
 from ..table_dataset import convert_table
 from ..llm_stream import ProviderStreamError, build_openai_client, stream_chat_completion
-from ..judges.tools import managed_search
-from .parse_input import Mode, normalize_single_item, operation_query_images, parse_jsonl, parse_text
+from ..judges.tools import managed_search, managed_search_hits
+from .parse_input import Mode, normalize_fact_check_item, normalize_single_item, operation_query_images, parse_jsonl, parse_text
 from .history import (
     build_operation_comparison_xlsx,
     build_xlsx,
@@ -332,7 +332,7 @@ def _with_search_provider_config(mode: str, options: dict, runtime_cfg: AppConfi
     """Pin a credential snapshot for one QA run; persist only public metadata."""
     options.pop("search_backend", None)
     selected = options.pop("search_provider_id", None)
-    if mode != "single":
+    if mode not in ("single", "fact_check"):
         return runtime_cfg
     if selected is not None and not isinstance(selected, str):
         raise ValueError("搜索服务 ID 格式无效")
@@ -347,8 +347,11 @@ def _with_search_provider_config(mode: str, options: dict, runtime_cfg: AppConfi
         if selected:
             options["search_provider_id"] = selected
         options["search_backend"] = {"mode": "disabled"}
+        disabled_tools = {"enable_web_search": False}
+        if mode == "fact_check":
+            disabled_tools["enable_fetch"] = False
         return runtime_cfg.model_copy(update={
-            "judges": [judge.model_copy(update={"enable_web_search": False}) for judge in runtime_cfg.judges],
+            "judges": [judge.model_copy(update=disabled_tools) for judge in runtime_cfg.judges],
         })
     if not providers:
         return runtime_cfg
@@ -356,11 +359,11 @@ def _with_search_provider_config(mode: str, options: dict, runtime_cfg: AppConfi
         options["search_provider_id"] = selected
     options["search_backend"] = {"providers": [provider.public_snapshot() for provider in providers]}
     eval_options = runtime_cfg.eval_options.model_copy()
-    eval_options._managed_search = partial(
-        managed_search,
-        sources=tuple((provider.kind, provider.cache_revision, provider.request) for provider in providers),
-        topk=eval_options.search_topk,
-    )
+    sources = tuple((provider.kind, provider.cache_revision, provider.request) for provider in providers)
+    if mode == "fact_check":
+        eval_options._managed_search_hits = partial(managed_search_hits, sources=sources, topk=eval_options.search_topk)
+    else:
+        eval_options._managed_search = partial(managed_search, sources=sources, topk=eval_options.search_topk)
     return runtime_cfg.model_copy(update={"eval_options": eval_options})
 
 
@@ -1411,11 +1414,12 @@ async def api_eval(req: EvalReq):
             req = req.model_copy(update={"items": normalize_operation_batch(req.items)})
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
-    elif req.mode == "single":
+    elif req.mode in ("single", "fact_check"):
         normalized_items = []
+        normalize_item = normalize_fact_check_item if req.mode == "fact_check" else normalize_single_item
         for index, item in enumerate(req.items, start=1):
             try:
-                normalized_items.append(normalize_single_item(item))
+                normalized_items.append(normalize_item(item))
             except ValueError as exc:
                 raise HTTPException(422, f"第 {index} 题：{exc}") from exc
         req = req.model_copy(update={"items": normalized_items})
