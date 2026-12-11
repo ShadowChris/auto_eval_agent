@@ -53,8 +53,11 @@
 
   <div v-show="['evaluation','single','fact_check'].includes(workspacePage)">
 
-  <details class="history-section">
-    <summary>历史记录 · 全部模式（{{ historyTotal }}）<button @click.stop="loadHistory" :disabled="loadingHistory" style="margin-left:8px">刷新</button></summary>
+  <details class="history-section" :class="{'fact-history': factHistoryScope}">
+    <summary>
+      <span>{{ factHistoryScope ? '历史记录 · 事实性校验' : '历史记录 · 全部模式' }}（{{ historyTotal }}）</span>
+      <button type="button" @click.stop="loadHistory" :disabled="loadingHistory">刷新</button>
+    </summary>
     <p class="hint">批跑由服务端持续执行，刷新页面后可从这里加载实时进度；服务进程重启或手动中断时会保留已完成的题目。</p>
     <div v-if="workspacePage==='evaluation'" class="history-comparison-toolbar">
       <span>已选 {{ comparisonSelectedCount }}/5 个已完成任务类批次</span>
@@ -65,8 +68,15 @@
       <span class="hint">仅普通“任务类（录屏）”已完成记录可选；可与上传的评估结果集混合对比。</span>
     </div>
     <div class="table-scroll" v-if="historyItems.length">
-      <table class="grid history-table auto-table">
-        <thead><tr><th v-if="workspacePage==='evaluation'" class="history-comparison-select">对比</th><th>时间</th><th>数据集</th><th>模式</th><th>Provider / 模型</th><th>抽帧 / 标准</th><th>状态</th><th class="history-progress-cell">进度</th><th class="history-duration-cell">耗时</th><th>预览</th><th>操作</th><th>批跑备注</th></tr></thead>
+      <table class="grid history-table" :class="factHistoryScope ? 'fact-history-table' : 'auto-table'">
+        <thead><tr>
+          <th v-if="workspacePage==='evaluation'" class="history-comparison-select">对比</th>
+          <th class="history-time-cell">{{ factHistoryScope ? '更新时间' : '时间' }}</th><th>数据集</th>
+          <th v-if="!factHistoryScope">模式</th><th>{{ factHistoryScope ? '模型服务' : 'Provider / 模型' }}</th>
+          <th v-if="!factHistoryScope">抽帧 / 标准</th><th>{{ factHistoryScope ? '状态 / 进度' : '状态' }}</th>
+          <th v-if="!factHistoryScope" class="history-progress-cell">进度</th><th v-if="!factHistoryScope" class="history-duration-cell">耗时</th>
+          <th>{{ factHistoryScope ? '首题预览' : '预览' }}</th><th>操作</th><th>批跑备注</th>
+        </tr></thead>
         <tbody>
           <tr v-for="h in pagedHistoryItems" :key="h.task_id">
             <td v-if="workspacePage==='evaluation'" class="history-comparison-select">
@@ -78,7 +88,7 @@
                 @change="toggleHistoryComparisonItem(h, $event.target.checked)"
               >
             </td>
-            <td>{{ formatTime(h.updated_at || h.created_at) }}</td>
+            <td class="history-time-cell">{{ formatTime(h.updated_at || h.created_at) }}</td>
             <td class="history-dataset-cell">
               <div>{{ h.dataset_name || '未记录' }}</div>
               <div class="history-task-id" :title="h.task_id">task_id: {{ h.task_id }}</div>
@@ -87,27 +97,30 @@
               <div v-if="h.execution_mode==='extract_only'" class="history-task-id">仅抽帧 · 待评估</div>
               <div v-if="h.source_task_id" class="history-task-id">来源：{{ h.source_dataset_name || h.source_task_id }}</div>
             </td>
-            <td>{{ historyModeLabel(h) }}</td>
+            <td v-if="!factHistoryScope">{{ historyModeLabel(h) }}</td>
             <td>
               <div>{{ h.judge_provider || '角色默认配置' }}</div>
               <div class="history-task-id" v-if="h.judge_model">{{ h.judge_model }}</div>
             </td>
-            <td>
+            <td v-if="!factHistoryScope">
               <template v-if="h.mode==='operation'">
                 <div>抽帧：{{ historyKeyframeVersionLabel(h) }}</div>
                 <div>标准：{{ h.execution_mode==='extract_only' ? '未执行' : (operationVersionLabelById('standards', h.standard_version) || '未记录') }}</div>
               </template>
               <span v-else>—</span>
             </td>
-            <td><span class="history-status" :class="'history-status-'+h.status">{{ historyStatusLabel(h.status) }}</span></td>
-            <td class="history-progress-cell">{{ h.done }}/{{ h.total }}</td>
-            <td class="history-duration-cell">{{ formatHistoryDuration(h) }}</td>
-            <td>{{ h.preview }}</td>
-            <td style="white-space:nowrap">
+            <td>
+              <span class="history-status" :class="'history-status-'+h.status">{{ historyStatusLabel(h.status) }}</span>
+              <div v-if="factHistoryScope" class="fact-history-progress">{{ h.done }}/{{ h.total }} 题 · {{ formatHistoryDuration(h) }}</div>
+            </td>
+            <td v-if="!factHistoryScope" class="history-progress-cell">{{ h.done }}/{{ h.total }}</td>
+            <td v-if="!factHistoryScope" class="history-duration-cell">{{ formatHistoryDuration(h) }}</td>
+            <td><div :class="{'append-preview-cell': factHistoryScope}" :title="factHistoryScope ? h.preview : null">{{ h.preview }}</div></td>
+            <td class="history-actions-cell">
               <button
                 @click="loadHistoryTask(h.task_id)"
                 :disabled="loadingHistoryTaskId===h.task_id"
-              >{{ loadingHistoryTaskId===h.task_id ? '加载中…' : '加载' }}</button>
+              >{{ loadingHistoryTaskId===h.task_id ? '加载中…' : (factHistoryScope ? '查看结果' : '加载') }}</button>
               <button v-if="workspacePage==='evaluation' && canAppendHistoryItem(h)" @click="selectAppendTarget(h)">追加数据</button>
               <button v-if="isActiveHistoryStatus(h.status)" @click="cancelHistoryTask(h)" class="btn-warning">中断</button>
               <button @click="delHistory(h.task_id)" class="btn-danger" :disabled="isActiveHistoryStatus(h.status)">删除</button>
@@ -160,11 +173,13 @@
         </span>
       </template>
     </div>
-    <p v-else class="hint">暂无历史记录。</p>
+    <p v-else-if="loadingHistory" class="hint" role="status">正在加载历史记录…</p>
+    <p v-else-if="!historyLoadError" class="hint">{{ factHistoryScope ? '暂无事实性校验历史记录。' : '暂无历史记录。' }}</p>
+    <p v-if="historyLoadError" class="err" role="alert">{{ historyLoadError }}</p>
   </details>
   <section>
     <h2>① 批量输入</h2>
-    <p class="hint">{{ formatHint }}</p>
+    <p v-if="mode!=='fact_check'" class="hint">{{ formatHint }}</p>
 
     <div v-if="mode==='operation'" class="append-submit-config">
       <div class="append-submit-modes">
@@ -481,18 +496,55 @@
     </div>
 
     <div v-else>
-      <textarea v-model="text" rows="7" :placeholder="placeholder"></textarea>
-      <div class="row">
-        <input type="file" @change="onFile" :accept="mode==='fact_check' ? '.jsonl,.txt' : '.jsonl,.txt,.csv,.json'">
-        <button @click="doParse" :disabled="!text">解析预览</button>
-        <span v-if="errors.length" class="err">⚠ {{ errors.length }} 处解析错误（见控制台）</span>
-        <span v-if="items.length" class="ok">✓ 识别 {{ items.length }} 题</span>
+      <div v-if="mode==='fact_check'" class="op-import fact-input-panel">
+        <div class="op-import-row">
+          <button type="button" class="op-upload-btn" :disabled="running || factInputLoading" @click="factInputFile?.click()">{{ factInputSource==='file' ? '重新导入' : '导入事实性校验数据集' }}</button>
+          <input ref="factInputFile" type="file" accept=".jsonl,.txt" @change="importFactFile" hidden>
+          <button v-if="factInputSource" type="button" :disabled="running" @click="replaceFactInput()">清空输入</button>
+          <span v-if="datasetName" class="fact-file-name">{{ factInputSource ? '数据集' : '历史批次' }}：{{ datasetName }}</span>
+          <span v-if="factInputLoading" class="hint" role="status">正在解析数据…</span>
+          <span v-else-if="items.length || errors.length" class="ok" role="status">{{ factInputSource ? '可评估' : '历史输入' }} {{ items.length }} 条</span>
+          <span v-if="errors.length" class="err">{{ errors.length }} 行未导入</span>
+        </div>
+        <p v-if="!factInputSource && !items.length" class="hint fact-file-help">支持 JSONL、TXT。JSONL 需提供 <code>query</code> 和 <code>answer</code>，可选 <code>id</code> 和 <code>context</code>。</p>
+        <p v-if="factInputError" class="err fact-file-help" role="alert">{{ factInputError }}</p>
+        <details ref="factPastePanel" class="fact-paste-panel">
+          <summary>手动粘贴</summary>
+          <label for="fact-batch-text" class="fact-input-label">批量数据</label>
+          <p class="hint" id="fact-batch-format">每行一题：<code>问题 ||| 回答</code>；可用 <code>问题 ||| @context: 背景 ||| 回答</code> 补充上下文。</p>
+          <textarea id="fact-batch-text" v-model="text" rows="5" :placeholder="placeholder" :disabled="running || factInputLoading" @input="onFactPasteInput" aria-describedby="fact-batch-format"></textarea>
+          <button type="button" @click="parseFactPaste" :disabled="running || factInputLoading || !text.trim()">解析粘贴内容</button>
+        </details>
       </div>
-      <details v-if="errors.length"><summary>错误明细</summary><pre>{{ errors.join('\n') }}</pre></details>
-      <details v-if="items.length" open>
-        <summary>预览（{{ items.length }} 题）</summary>
+      <template v-else>
+        <textarea v-model="text" rows="7" :placeholder="placeholder"></textarea>
+        <div class="row">
+          <input type="file" @change="onFile" accept=".jsonl,.txt,.csv,.json">
+          <button @click="doParse" :disabled="!text">解析预览</button>
+          <span v-if="errors.length" class="err">⚠ {{ errors.length }} 处解析错误（见控制台）</span>
+          <span v-if="items.length" class="ok">✓ 识别 {{ items.length }} 题</span>
+        </div>
+      </template>
+      <details v-if="errors.length"><summary>错误明细（{{ errors.length }}）</summary><pre>{{ errors.join('\n') }}</pre></details>
+      <details v-if="items.length" :key="mode==='fact_check' ? factInputRevision : mode" :class="{'dataset-import-preview': mode==='fact_check'}" :open="mode!=='fact_check'">
+        <summary v-if="mode==='fact_check'" class="fact-preview-heading">查看数据 <strong>{{ items.length }} 条</strong></summary>
+        <summary v-else>预览（{{ items.length }} 题）</summary>
         <div class="table-scroll">
-          <table class="grid auto-table preview-table">
+          <table v-if="mode==='fact_check'" class="grid fact-preview-table">
+            <colgroup><col class="fact-preview-no"><col class="fact-preview-id"><col><col class="fact-preview-answer"><col><col class="fact-preview-action"></colgroup>
+            <thead><tr><th>序号</th><th>题号</th><th>问题（query）</th><th>回答（answer）</th><th>背景（context）</th><th>操作</th></tr></thead>
+            <tbody>
+              <tr v-for="entry in pagedPreviewItems" :key="'fact-preview-'+entry.index">
+                <td>{{ entry.index+1 }}</td>
+                <td class="fact-preview-id-cell">{{ entry.item.id ?? '—' }}</td>
+                <td><div class="append-preview-cell">{{ entry.item.query || '—' }}</div></td>
+                <td><div class="append-preview-cell">{{ entry.item.answer || '—' }}</div></td>
+                <td><div class="append-preview-cell" :class="{hint: !entry.item.context}">{{ entry.item.context || '未提供' }}</div></td>
+                <td><button type="button" class="result-action-button" :aria-label="'查看第 '+(entry.index+1)+' 条完整内容'" @click="openFactPreview(entry)">查看</button></td>
+              </tr>
+            </tbody>
+          </table>
+          <table v-else class="grid auto-table preview-table">
             <thead><tr><th>#</th><th v-for="k in previewKeys">{{ k }}</th></tr></thead>
             <tbody>
               <tr v-for="entry in pagedPreviewItems" :key="'preview-'+entry.index">
@@ -503,6 +555,7 @@
           </table>
         </div>
         <div class="pagination" v-if="previewPageCount>1">
+          <span v-if="mode==='fact_check'" class="page-size-fixed">每页 {{ pageSize }} 条</span>
           <button @click="changePreviewPage(-1)" :disabled="previewPage<=1">上一页</button>
           <template v-for="page in paginationPages(previewPage, previewPageCount)" :key="'preview-page-'+page">
             <span v-if="typeof page === 'string'" class="page-ellipsis">…</span>
@@ -515,6 +568,20 @@
           </span>
         </div>
       </details>
+      <dialog v-if="mode==='fact_check'" ref="factPreviewDialog" class="frame-preview-dialog fact-preview-dialog" aria-labelledby="fact-preview-title" @close="factPreviewEntry=null">
+        <div class="frame-preview-head">
+          <div>
+            <h2 id="fact-preview-title">第 {{ (factPreviewEntry?.index ?? 0)+1 }} 条 · 完整输入</h2>
+            <p v-if="factPreviewEntry?.item.id != null" class="history-task-id">题号：{{ factPreviewEntry.item.id }}</p>
+          </div>
+          <form method="dialog"><button type="submit">关闭</button></form>
+        </div>
+        <dl v-if="factPreviewEntry" class="fact-preview-fields">
+          <dt>问题</dt><dd>{{ factPreviewEntry.item.query || '—' }}</dd>
+          <dt>回答</dt><dd>{{ factPreviewEntry.item.answer || '—' }}</dd>
+          <dt>背景</dt><dd>{{ factPreviewEntry.item.context || '未提供' }}</dd>
+        </dl>
+      </dialog>
     </div>
   </section>
 

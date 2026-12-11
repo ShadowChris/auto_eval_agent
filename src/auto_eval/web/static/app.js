@@ -324,6 +324,15 @@ createApp({
     const resultQueryImagePreviewIndex = ref(0);
     const resultQueryImagePreviewItemIndex = ref(null);
     const previewPage = ref(1);
+    const factInputFile = ref(null);
+    const factPastePanel = ref(null);
+    const factInputSource = ref("");
+    const factInputLoading = ref(false);
+    const factInputError = ref("");
+    const factInputRevision = ref(0);
+    const factParsedPaste = ref(null);
+    const factPreviewDialog = ref(null);
+    const factPreviewEntry = ref(null);
     const progressPage = ref(1);
     const resultJumpPage = ref("");
     const previewJumpPage = ref("");
@@ -367,6 +376,9 @@ createApp({
       && !historyComparisonLoading.value
     ));
     const loadingHistory = ref(false);
+    const historyLoadError = ref("");
+    const factHistoryScope = computed(() => workspacePage.value === "fact_check");
+    let historyListRequest = 0;
     const loadingHistoryTaskId = ref("");
     const historyTotal = ref(0);
     const historyPage = ref(1);
@@ -521,7 +533,6 @@ createApp({
       if (!items.value.length) return [];
       const keys = ["query", "context"];
       if (mode.value === "single") keys.push("answer", "reference");
-      else if (mode.value === "fact_check") keys.push("answer");
       else if (mode.value === "compare") keys.push("answer_a", "answer_b", "reference");
       else if (mode.value === "process") keys.push("answer", "trace", "reference");
       else keys.push("reference");
@@ -1687,6 +1698,7 @@ createApp({
     function switchMode(k) {
       if (k === mode.value) return;
       resetEvaluationView();
+      resetFactInputState();
       mode.value = k;
       selectedJudges.value = defaultJudgeSelection(k);
       items.value = [];
@@ -1736,15 +1748,97 @@ createApp({
     function onFile(e) {
       const f = e.target.files[0];
       if (!f) return;
+      const inputMode = mode.value;
       resetEvaluationView();
       datasetName.value = f.name || "";
       const r = new FileReader();
       r.onload = () => {
+        if (mode.value !== inputMode) return;
         fileText.value = r.result;
         text.value = r.result;
-        isJsonl.value = mode.value !== "fact_check" || !f.name.toLowerCase().endsWith(".txt");
+        isJsonl.value = true;
       };
       r.readAsText(f, "utf-8");
+    }
+
+    function resetFactInputState(source = "") {
+      factInputRevision.value += 1;
+      factInputSource.value = source;
+      factInputLoading.value = false;
+      factInputError.value = "";
+      factParsedPaste.value = null;
+    }
+
+    function replaceFactInput(source = "", filename = "", pasted = "") {
+      resetEvaluationView();
+      resetFactInputState(source);
+      datasetName.value = filename;
+      text.value = pasted;
+      items.value = [];
+      errors.value = [];
+      previewPage.value = 1;
+      previewJumpPage.value = "";
+    }
+
+    async function parseFactInput(readText, field) {
+      const revision = ++factInputRevision.value;
+      const isCurrent = () => mode.value === "fact_check" && factInputRevision.value === revision;
+      factInputLoading.value = true;
+      factInputError.value = "";
+      try {
+        const raw = await readText();
+        if (!isCurrent()) return false;
+        const r = await fetch("/api/parse", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mode: "fact_check", [field]: raw }),
+        });
+        const data = await r.json();
+        if (!isCurrent()) return false;
+        if (!r.ok) throw new Error(providerApiErrorText(data, `HTTP ${r.status}`));
+        items.value = data.items || [];
+        errors.value = data.errors || [];
+        previewPage.value = 1;
+        previewJumpPage.value = "";
+        if (factInputSource.value === "paste") factParsedPaste.value = raw;
+        if (!items.value.length) factInputError.value = "没有可评估的数据，请检查输入。";
+        return items.value.length > 0;
+      } catch (error) {
+        if (isCurrent()) factInputError.value = `解析失败：${error?.message || "未知错误"}`;
+        return false;
+      } finally {
+        if (isCurrent()) factInputLoading.value = false;
+      }
+    }
+
+    function importFactFile(event) {
+      const file = event.target.files?.[0];
+      event.target.value = "";
+      if (!file) return;
+      if (factPastePanel.value) factPastePanel.value.open = false;
+      replaceFactInput("file", file.name);
+      return parseFactInput(() => file.text(), /\.jsonl$/i.test(file.name) ? "jsonl" : "text");
+    }
+
+    function onFactPasteInput(event) {
+      if (factInputSource.value !== "paste" || taskId.value) {
+        replaceFactInput("paste", "", event.target.value);
+      } else {
+        resetFactInputState("paste");
+        items.value = [];
+        errors.value = [];
+      }
+    }
+
+    function parseFactPaste() {
+      const pasted = text.value;
+      return parseFactInput(() => pasted, "text");
+    }
+
+    async function openFactPreview(entry) {
+      factPreviewEntry.value = entry;
+      await nextTick();
+      factPreviewDialog.value?.showModal();
     }
 
     // —— 任务类（录屏）评测：逐题卡片（query + 可选用户图片/context + 视频 + 可选 agent 自述）——
@@ -2151,6 +2245,12 @@ createApp({
               || importedDatasetSelections.value[String(index)] !== false
             ),
         );
+      if (mode.value === "fact_check") {
+        if (factInputLoading.value) return false;
+        if (factInputSource.value === "file") return items.value.length > 0;
+        return factInputSource.value === "paste" && !!text.value.trim()
+          && (factParsedPaste.value !== text.value || items.value.length > 0);
+      }
       return !!text.value;
     });
 
@@ -2249,6 +2349,9 @@ createApp({
           return item;
         });
         errors.value = [];
+      } else if (mode.value === "fact_check") {
+        if (!canSubmit.value) return;
+        if (factInputSource.value === "paste" && factParsedPaste.value !== text.value && !(await parseFactPaste())) return;
       } else {
         // 自动解析最新输入（用户可跳过手动"解析预览"）
         await doParse();
@@ -2987,20 +3090,27 @@ createApp({
     }
 
     async function loadHistory() {
+      const request = ++historyListRequest;
       loadingHistory.value = true;
+      historyLoadError.value = "";
       try {
         const params = new URLSearchParams({
           page: String(historyPage.value),
           page_size: String(historyPageSize.value),
         });
+        if (factHistoryScope.value) params.set("mode", "fact_check");
         const r = await fetch(`/api/history?${params}`);
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         const d = await r.json();
+        if (request !== historyListRequest) return;
         historyItems.value = d.items || [];
         historyTotal.value = Number.isFinite(Number(d.total))
           ? Number(d.total)
           : historyItems.value.length;
-        historyPage.value = Math.min(historyPage.value, historyPageCount.value);
+        if (historyPage.value > historyPageCount.value) {
+          historyPage.value = historyPageCount.value;
+          return loadHistory();
+        }
         historyJumpPage.value = "";
         historyNoteDrafts.value = Object.fromEntries(
           historyItems.value.map((item) => [item.task_id, item.note || ""]),
@@ -3013,11 +3123,21 @@ createApp({
           if (refreshed) appendTargetMeta.value = { ...refreshed };
         }
       } catch (error) {
+        if (request !== historyListRequest) return;
+        historyLoadError.value = "历史记录加载失败，请点击刷新重试。";
         console.error("历史记录加载失败", error);
       } finally {
-        loadingHistory.value = false;
+        if (request === historyListRequest) loadingHistory.value = false;
       }
     }
+
+    watch(factHistoryScope, () => {
+      historyItems.value = [];
+      historyTotal.value = 0;
+      historyPage.value = 1;
+      historyJumpPage.value = "";
+      loadHistory();
+    }, { flush: "sync" });
 
     function editHistoryNote(item) {
       historyNoteDrafts.value[item.task_id] = item.note || "";
@@ -3741,6 +3861,19 @@ createApp({
         if (scrollToResults) workspacePage.value = evaluationPageForMode(mode.value);
         datasetName.value = d.dataset_name || "";
         items.value = d.items || [];
+        if (mode.value === "fact_check") {
+          previewPage.value = 1;
+          previewJumpPage.value = "";
+          errors.value = [];
+          if (scrollToResults) {
+            // A restored preview must not be submitted using text from another batch.
+            resetFactInputState();
+            if (factPastePanel.value) factPastePanel.value.open = false;
+            text.value = "";
+            fileText.value = "";
+            isJsonl.value = false;
+          }
+        }
         results.value = d.results || [];
         itemProgress.value = d.item_progress || {};
         progressEvents.value = normalizeProgressEvents(d.progress_events);
@@ -4689,7 +4822,7 @@ createApp({
       hasRerunProgress, visibleProgressRows, selectedRerunIndices,
       selectedRerunCount, unfinishedRerunRows, allPagedResultsSelected,
       itemProgress, progressEvents, progressRows, pagedProgressRows, progressStages,
-      historyItems, pagedHistoryItems, historyNoteDrafts, historyNoteEditing, loadingHistory, loadingHistoryTaskId, historyTotal, pageSize,
+      historyItems, pagedHistoryItems, historyNoteDrafts, historyNoteEditing, loadingHistory, loadingHistoryTaskId, historyTotal, pageSize, historyLoadError, factHistoryScope,
       comparisonSelectedItems, comparisonSelectedList, comparisonSelectedCount,
       comparisonBaselineTaskId, comparisonSources, comparisonControlSourceId,
       comparisonImporting, comparisonImportError, comparisonCanGenerate,
@@ -4708,7 +4841,9 @@ createApp({
       importedDatasetPreviewRows, pagedImportedDatasetPreviewRows,
       selectedImportedDatasetCount, allImportedDatasetSelected,
       importedPreviewPage, importedPreviewPageSize, importedPreviewPageCount,
-      previewPage, previewPageCount, previewJumpPage,
+      previewPage, previewPageCount, previewJumpPage, factInputFile, factPastePanel, factInputSource, factInputLoading, factInputError,
+      factInputRevision, replaceFactInput, importFactFile, onFactPasteInput, parseFactPaste,
+      factPreviewDialog, factPreviewEntry, openFactPreview,
       progressPage, progressPageCount, progressJumpPage,
       resultJumpPage,
       pieChart, barChartRefs, resultBrowser, setBarRef, renderCharts,

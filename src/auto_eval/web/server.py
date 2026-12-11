@@ -2386,15 +2386,17 @@ def api_history(
     limit: int = 50,
     page: int | None = None,
     page_size: int | None = None,
+    mode: Mode | None = None,
 ):
     prune_task_cache()
+    filters = {"mode": mode} if mode is not None else {}
     if page_size is not None:
         safe_page = max(1, int(page or 1))
         safe_size = max(1, min(int(page_size), 100))
-        rows, history_total = list_snapshots_page(safe_page, safe_size)
+        rows, history_total = list_snapshots_page(safe_page, safe_size, **filters)
         response_page_size = safe_size
     else:
-        rows = list_snapshots(limit=limit)
+        rows = list_snapshots(limit=limit, **filters)
         history_total = len(rows)
         response_page_size = len(rows)
     for row in rows:

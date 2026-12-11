@@ -343,13 +343,15 @@ def operation_history_versions(mode: str | None, options: dict, results: list[di
     }
 
 
-def list_snapshots(limit: int = 50) -> list[dict]:
+def list_snapshots(limit: int = 50, *, mode: str | None = None) -> list[dict]:
     HISTORY_DIR.mkdir(parents=True, exist_ok=True)
     rows: list[dict] = []
     for path in HISTORY_DIR.glob("*.json"):
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except Exception:
+            continue
+        if mode is not None and data.get("mode") != mode:
             continue
         status = data.get("status")
         error = data.get("error")
@@ -402,7 +404,7 @@ def list_snapshots(limit: int = 50) -> list[dict]:
     return rows[:limit] if limit > 0 else rows
 
 
-def list_snapshots_page(page: int = 1, page_size: int = 10) -> tuple[list[dict], int]:
+def list_snapshots_page(page: int = 1, page_size: int = 10, *, mode: str | None = None) -> tuple[list[dict], int]:
     """按会话文件名分页读取历史，避免每次刷新解析全部大快照。
 
     新历史文件名以 ``YYYYMMDD_HHMMSS`` 开头，可直接按名称
@@ -412,6 +414,24 @@ def list_snapshots_page(page: int = 1, page_size: int = 10) -> tuple[list[dict],
     safe_page = max(1, int(page or 1))
     safe_size = max(1, min(int(page_size or 10), 100))
     paths = list(HISTORY_DIR.glob("*.json"))
+    legacy_snapshots: dict[Path, dict] = {}
+    if mode is not None:
+        matching = []
+        for path in paths:
+            # Normal batch names carry the mode. Only legacy names need JSON inspection.
+            named = re.fullmatch(r"\d{8}_\d{6}_([a-z_]+)_[0-9a-f]{12}", path.stem)
+            if named:
+                if named[1] == mode:
+                    matching.append(path)
+                continue
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(data, dict) and data.get("mode") == mode:
+                matching.append(path)
+                legacy_snapshots[path] = data
+        paths = matching
 
     def sort_key(path: Path) -> tuple[int, str, float]:
         dated = bool(re.match(r"^\d{8}_\d{6}_", path.name))
@@ -428,7 +448,7 @@ def list_snapshots_page(page: int = 1, page_size: int = 10) -> tuple[list[dict],
     rows: list[dict] = []
     for path in selected_paths:
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = legacy_snapshots.get(path) or json.loads(path.read_text(encoding="utf-8"))
         except Exception:
             continue
         status = data.get("status")
