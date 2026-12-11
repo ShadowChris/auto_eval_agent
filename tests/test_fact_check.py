@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -87,6 +88,20 @@ def test_fact_count_can_prevent_ok_but_does_not_hide_confirmed_errors(reason_cod
     assert "未" in result.truthfulness_reason
 
 
+@pytest.mark.asyncio
+async def test_ninth_fact_can_determine_the_verdict():
+    facts = [_fact("supported", f"记录{i}匹配", fact=f"记录{i}正确") for i in range(1, 9)]
+    facts.append(_fact("wrong_number", "记录9为30", fact="记录9为20"))
+    context = "；".join(f["citations"][0]["quote"] for f in facts)
+    client = SimpleNamespace(complete=AsyncMock(return_value=JudgeReply(content=json.dumps(_draft(facts)))))
+
+    result = await FactCheckJudge(client, lambda _: []).evaluate(EvalItem(id="q1", question="问", context=context), "答")
+
+    assert result.coverage == "complete" and result.truthfulness == "nok"
+    assert [f.model_dump(exclude={"status"}) for f in result.facts] == facts
+    assert "记录9为20" in result.truthfulness_reason
+
+
 def test_fact_check_requires_a_visible_source_and_quoted_text(monkeypatch):
     recorder = FactEvidenceRecorder(lambda _: [])
     monkeypatch.setattr(tools, "fetch_page", lambda *args, **kwargs: pytest.fail("unexpected network call"))
@@ -125,6 +140,8 @@ def test_search_history_counts_attempts_and_only_includes_delivered_hits():
     ('{"relevance":"relevant"}', "字段校验失败"),
     (json.dumps(_draft([], coverage="complete")), "字段校验失败"),
     (json.dumps(_draft([_fact("unknown_code")])), r"字段校验失败（facts\.0\.reason_code）"),
+    (json.dumps(_draft([_fact("supported")]))[:-3], "JSON 语法错误"),  # last fact object is still open
+    (json.dumps(_draft([_fact("supported", "周二开放")]), ensure_ascii=False).split('开放"')[0], "JSON 语法错误"),
     (json.dumps(_draft([_fact("supported")])) + ',{"fact":"未完成', "JSON 语法错误"),
     (json.dumps(_draft([_fact("supported")])) + ' {}', "JSON 语法错误"),
 ])
@@ -141,6 +158,21 @@ async def test_fact_check_invalid_output_is_a_failure_not_unclear(payload, error
 
     with pytest.raises(JudgeOutputParseError, match=error + r".*不计入判定结果"):
         await FactCheckJudge(FakeClient(), lambda _: []).evaluate(EvalItem(id="q1", question="问"), "答")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("count,suffix,declared,verdict", [(2, "}", 2, "ok"), (8, "]}", 8, "ok"), (2, "]}", 3, "unclear")])
+async def test_fact_check_closes_only_the_completed_facts_tail(count, suffix, declared, verdict):
+    quote = '公告里有括号 ]} 和引号 "'
+    facts = [_fact("supported", quote, fact=f"事实{i}") for i in range(count)]
+    raw = json.dumps({**_draft(facts), "fact_count": declared}, ensure_ascii=False)
+    client = SimpleNamespace(complete=AsyncMock(return_value=JudgeReply(content=raw.removesuffix(suffix) + "\n  ")))
+
+    result = await FactCheckJudge(client, lambda _: []).evaluate(EvalItem(id="q1", question="问", context=quote), "答")
+
+    assert [f.model_dump(exclude={"status"}) for f in result.facts] == facts
+    assert result.truthfulness == verdict
+    assert result.coverage == ("complete" if count == declared else "incomplete")
 
 
 @pytest.mark.asyncio

@@ -57,7 +57,7 @@ class FactCheckDraft(BaseModel, extra="forbid"):
     relevance_reason: ReasonText
     fact_count: int = Field(ge=0, strict=True)
     coverage: Coverage
-    facts: list[FactObservation] = Field(max_length=8)
+    facts: list[FactObservation]
 
     @model_validator(mode="after")
     def check_coverage(self) -> FactCheckDraft:
