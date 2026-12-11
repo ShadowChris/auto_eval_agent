@@ -35,6 +35,23 @@ class FactCheckOutputError(JudgeOutputParseError):
         self.search_calls = search_calls
 
 
+def _close_draft_tail(text: str) -> dict | None:
+    # The last fact object or the entire facts array must already be closed.
+    suffix = {"}": "]}", "]": "}"}.get(text[-1:])
+    if suffix is None:
+        return None
+    try:
+        value = json.loads(text + suffix)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(value, dict) or next(reversed(value), None) != "facts":
+        return None
+    facts = value["facts"]
+    if not isinstance(facts, list) or (suffix == "]}" and (not facts or not isinstance(facts[-1], dict))):
+        return None
+    return value
+
+
 def _load_draft_json(raw: str) -> object:
     text = raw.strip()
     if fence := _JSON_FENCE.fullmatch(text):
@@ -42,6 +59,9 @@ def _load_draft_json(raw: str) -> object:
     try:
         return json.loads(text)
     except json.JSONDecodeError as exc:
+        if exc.pos == len(text) and (closed := _close_draft_tail(text)) is not None:
+            log_event("事实性校验", "已补全事实列表尾部闭合符")
+            return closed
         # Some replies begin as an object, then escape the entire remaining JSON suffix.
         # Recover only if decoding one string layer yields a complete JSON value.
         if text[exc.pos:].startswith('\\"'):
