@@ -1697,8 +1697,8 @@ createApp({
 
     function switchMode(k) {
       if (k === mode.value) return;
-      resetEvaluationView();
       resetFactInputState();
+      resetEvaluationView();
       mode.value = k;
       selectedJudges.value = defaultJudgeSelection(k);
       items.value = [];
