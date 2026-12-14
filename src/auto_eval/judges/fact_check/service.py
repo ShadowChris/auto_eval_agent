@@ -25,6 +25,7 @@ from .schema import (
 )
 
 FACT_CHECK_MAX_ROUNDS = 6
+FACT_CHECK_FINAL_OUTPUT_ATTEMPTS = 3
 _JSON_FENCE = re.compile(r"```(?:json)?\s*\n(.*?)\n?```", re.I | re.S)
 _FACTS_CLOSURE = re.compile(r"\]\s*\}\s*")
 
@@ -35,13 +36,31 @@ class FactCheckOutputError(JudgeOutputParseError):
         self.search_calls = search_calls
 
 
+class _DuplicateDraftKey(ValueError):
+    def __init__(self, key: str) -> None:
+        self.key = key
+        super().__init__(key)
+
+
+def _unique_draft_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise _DuplicateDraftKey(key)
+        result[key] = value
+    return result
+
+
+_DRAFT_DECODER = json.JSONDecoder(object_pairs_hook=_unique_draft_object)
+
+
 def _close_draft_tail(text: str) -> dict | None:
     # The last fact object or the entire facts array must already be closed.
     suffix = {"}": "]}", "]": "}"}.get(text[-1:])
     if suffix is None:
         return None
     try:
-        value = json.loads(text + suffix)
+        value = _DRAFT_DECODER.decode(text + suffix)
     except json.JSONDecodeError:
         return None
     if not isinstance(value, dict) or next(reversed(value), None) != "facts":
@@ -57,7 +76,7 @@ def _load_draft_json(raw: str) -> object:
     if fence := _JSON_FENCE.fullmatch(text):
         text = fence[1].strip()
     try:
-        return json.loads(text)
+        return _DRAFT_DECODER.decode(text)
     except json.JSONDecodeError as exc:
         if exc.pos == len(text) and (closed := _close_draft_tail(text)) is not None:
             log_event("事实性校验", "已补全事实列表尾部闭合符")
@@ -67,7 +86,7 @@ def _load_draft_json(raw: str) -> object:
         if text[exc.pos:].startswith('\\"'):
             try:
                 suffix = json.loads('"' + text[exc.pos:] + '"')
-                value = json.loads(text[:exc.pos] + suffix)
+                value = _DRAFT_DECODER.decode(text[:exc.pos] + suffix)
             except json.JSONDecodeError:
                 pass
             else:
@@ -77,8 +96,7 @@ def _load_draft_json(raw: str) -> object:
         # Parse individual objects as written; never synthesize facts, citations or fields.
         if exc.msg != "Extra data" or not text[exc.pos:].startswith(","):
             raise
-        decoder = json.JSONDecoder()
-        prefix, end = decoder.raw_decode(text)
+        prefix, end = _DRAFT_DECODER.raw_decode(text)
         tail = text[end:].lstrip()
         if not (isinstance(prefix, dict) and isinstance(prefix.get("facts"), list)
                 and prefix["facts"] and next(reversed(prefix)) == "facts"):
@@ -86,7 +104,7 @@ def _load_draft_json(raw: str) -> object:
         extra = []
         while tail.startswith(","):
             try:
-                fact, offset = decoder.raw_decode(tail[1:].lstrip())
+                fact, offset = _DRAFT_DECODER.raw_decode(tail[1:].lstrip())
             except json.JSONDecodeError:
                 raise exc from None
             if not isinstance(fact, dict):
@@ -99,6 +117,26 @@ def _load_draft_json(raw: str) -> object:
                     log_event("事实性校验", "已恢复提前闭合的事实列表", details={"恢复事实数": len(extra)})
                     return {**prefix, "facts": [*prefix["facts"], *extra]}
         raise
+
+
+def _validate_draft(raw: str, *, client: JudgeClient, search_calls: list[FactCheckSearchCall]) -> FactCheckDraft:
+    try:
+        payload = _load_draft_json(raw)
+        if isinstance(payload, dict) and isinstance(payload.get("facts"), list) and payload.get("facts2") == []:
+            payload.pop("facts2")
+            log_event("事实性校验", "已忽略空的 facts2 字段")
+        return FactCheckDraft.model_validate(payload)
+    except json.JSONDecodeError as exc:
+        detail = f"JSON 语法错误（第 {exc.lineno} 行，第 {exc.colno} 列）"
+    except _DuplicateDraftKey as exc:
+        detail = f"JSON 含重复字段（{exc.key[:80]}）"
+    except ValidationError as exc:
+        fields = [".".join(map(str, error["loc"])) or "根对象" for error in exc.errors(include_input=False)[:4]]
+        detail = f"字段校验失败（{', '.join(fields)}）"
+    raise FactCheckOutputError(
+        f"事实性校验输出失败：{detail}，不计入判定结果",
+        raw_output=raw, judge=client.cfg.name, model=client.model, search_calls=search_calls,
+    ) from None
 
 
 def _normalized(value: str) -> str:
@@ -193,24 +231,21 @@ class FactCheckJudge:
         if item.context:
             sample["context"] = item.context
             sample["context_evidence_id"] = evidence.context(item.context)
+        draft: FactCheckDraft | None = None
+
+        def validate_final(content: str) -> None:
+            nonlocal draft
+            draft = _validate_draft(content, client=self.client, search_calls=evidence.search_calls)
+
         reply = await self.client.complete(
             SYSTEM_PROMPT, json.dumps(sample, ensure_ascii=False),
             tool_overrides={"web_search": evidence.search, "fetch_page": evidence.fetch, "calculate": evidence.calculate},
             on_tool_result=evidence.observe_tool_result,
             json_output=True,
+            validate_final=validate_final,
+            final_output_attempts=FACT_CHECK_FINAL_OUTPUT_ATTEMPTS,
         )
-        try:
-            draft = FactCheckDraft.model_validate(_load_draft_json(reply.content))
-        except (json.JSONDecodeError, ValidationError) as exc:
-            if isinstance(exc, json.JSONDecodeError):
-                detail = f"JSON 语法错误（第 {exc.lineno} 行，第 {exc.colno} 列）"
-            else:
-                fields = [".".join(map(str, error["loc"])) or "根对象" for error in exc.errors(include_input=False)[:4]]
-                detail = f"字段校验失败（{', '.join(fields)}）"
-            raise FactCheckOutputError(
-                f"事实性校验输出失败：{detail}，不计入判定结果",
-                raw_output=reply.content, judge=self.client.cfg.name, model=self.client.model,
-                search_calls=evidence.search_calls,
-            ) from None
+        if draft is None:  # Custom/mock clients may not implement the final-output hook.
+            draft = _validate_draft(reply.content, client=self.client, search_calls=evidence.search_calls)
         result = assemble_result(draft, evidence.snapshot(), reply)
         return result.model_copy(update={"search_calls": evidence.search_calls})
