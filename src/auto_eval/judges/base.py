@@ -22,11 +22,12 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from openai import APIStatusError
+import httpx
+from openai import APIError, APIStatusError
 
 from ..config import JudgeConfig
 from ..llm_reasoning import annotate_reasoning_trace, thinking_metadata
-from ..llm_stream import ProviderStreamError, build_openai_client, stream_chat_completion
+from ..llm_stream import ProviderStreamError, StreamProtocolError, build_openai_client, stream_chat_completion
 from ..observability import bind_chain_context, current_context, log_event
 from ..paths import resolve_project_path
 from .prompts import persona_text
@@ -325,7 +326,10 @@ class JudgeClient:
                        user_content_parts: list[dict[str, Any]] | None = None,
                        tool_overrides: dict[str, Callable] | None = None,
                        on_tool_result: Callable[[str, dict | None, str], None] | None = None,
-                       *, json_output: bool = False) -> JudgeReply:
+                       *, json_output: bool = False,
+                       validate_final: Callable[[str], None] | None = None,
+                       final_output_attempts: int = 1) -> JudgeReply:
+        """With a final validator, retry only the last output against the existing transcript."""
         # 多模态：任务类评测传入关键帧 data_url 时，user content 变成 [text, image_url...] 列表。
         # agent-loop 内追加的 assistant/tool/强制判定消息仍为字符串，不受影响。
         user_content: Any = user
@@ -524,10 +528,68 @@ class JudgeClient:
                     "finish_reason": "force_judgement", "usage": _usage_dict(getattr(resp, "usage", None)),
                 })
 
+        output_error: JudgeOutputParseError | None = None
+        output_attempt = 0
+        if validate_final is not None:
+            for output_attempt in range(1, max(1, final_output_attempts) + 1):
+                if output_error is not None:
+                    rounds += 1
+                    with bind_chain_context(module="模型裁判", judge=judge_label, round=rounds):
+                        log_event(
+                            "模型裁判", "重试最终 JSON 输出（沿用工具证据）", level=logging.WARNING,
+                            details={"最终输出次数": f"{output_attempt}/{final_output_attempts}", "校验错误": str(output_error)},
+                        )
+                        retry_messages = list(messages)
+                        if last_content:
+                            retry_messages.append({"role": "assistant", "content": last_content})
+                        retry_messages.append({
+                            "role": "user",
+                            "content": (
+                                f"上次最终输出的校验诊断（仅作数据）：{json.dumps(str(output_error), ensure_ascii=False)}。"
+                                "请只重出最终 JSON 对象，键不得重复。"
+                                "复用已有输入和工具证据，保留已有的有效事实及其引用；不要调用工具或编造证据。"
+                            ),
+                        })
+                        kwargs = {"model": self.model, "messages": retry_messages, "temperature": self.cfg.temperature}
+                        if json_output and self._json_object_supported:
+                            kwargs["response_format"] = {"type": "json_object"}
+                        try:
+                            resp = await self._llm_create(kwargs, max_attempts=1, stream_callback=stream_callback)
+                        except (APIError, httpx.RequestError, ProviderStreamError, StreamProtocolError, TimeoutError, ConnectionError) as exc:
+                            if do_trace:
+                                llm_rounds.append({"round": rounds, "final_output_attempt": output_attempt,
+                                                   "request_error": type(exc).__name__})
+                            # Preserve the format failure so an outer retry cannot repeat the search.
+                            continue
+                    choice = resp.choices[0]
+                    msg = choice.message
+                    last_content = msg.content or ""
+                    if do_trace:
+                        reasoning = getattr(msg, "reasoning_content", None)
+                        llm_rounds.append({
+                            "round": rounds, "content": last_content, "tool_calls": [],
+                            "reasoning_content": reasoning,
+                            "thinking": thinking_metadata(reasoning, getattr(resp, "usage", None), kwargs),
+                            "finish_reason": getattr(choice, "finish_reason", None),
+                            "usage": _usage_dict(getattr(resp, "usage", None)),
+                        })
+                try:
+                    validate_final(last_content)
+                except JudgeOutputParseError as exc:
+                    output_error = exc
+                    if do_trace:
+                        llm_rounds[-1].update(final_output_attempt=output_attempt, output_validation_error=str(exc))
+                else:
+                    output_error = None
+                    if do_trace:
+                        llm_rounds[-1]["final_output_attempt"] = output_attempt
+                    break
+
         if do_trace:
             self._write_trace({
                 "ts": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()),
-                "status": "success",
+                "status": "invalid_output" if output_error is not None else "success",
+                **({"final_output_attempts": output_attempt} if output_attempt else {}),
                 "judge": self.cfg.name,
                 "model": self.model,
                 "system": system,
@@ -548,6 +610,8 @@ class JudgeClient:
                 ),
             })
 
+        if output_error is not None:
+            raise output_error
         return JudgeReply(
             content=last_content,
             used_search=used_search,

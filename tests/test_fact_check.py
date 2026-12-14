@@ -14,7 +14,7 @@ from auto_eval.judges import tools
 from auto_eval.judges.base import JudgeClient, JudgeOutputParseError, JudgeReply
 from auto_eval.judges.fact_check.evidence import FactEvidenceRecorder
 from auto_eval.judges.fact_check.schema import FactCheckDraft, FactCheckEvidence
-from auto_eval.judges.fact_check.service import FactCheckJudge, assemble_result
+from auto_eval.judges.fact_check.service import FactCheckJudge, FactCheckOutputError, assemble_result
 from auto_eval.llm_stream import ProviderStreamError
 from auto_eval.schema import EvalItem
 from auto_eval.web import history, runner, server, tasks
@@ -52,6 +52,10 @@ def _draft(facts, *, relevance="relevant", coverage="complete"):
 def _fact(code, quote="", *, evidence_id="E1", fact="用户所问的事实"):
     return {"fact": fact, "reason_code": code, "reason": "核验理由",
             "citations": [{"evidence_id": evidence_id, "quote": quote}] if quote else []}
+
+
+def _duplicate_facts(first, second):
+    return json.dumps(_draft(first), ensure_ascii=False)[:-1] + ',"facts":' + json.dumps(second, ensure_ascii=False) + "}"
 
 
 @pytest.mark.parametrize("facts,coverage,truncated,expected", [
@@ -140,6 +144,11 @@ def test_search_history_counts_attempts_and_only_includes_delivered_hits():
     ('{"relevance":"relevant"}', "字段校验失败"),
     (json.dumps(_draft([], coverage="complete")), "字段校验失败"),
     (json.dumps(_draft([_fact("unknown_code")])), r"字段校验失败（facts\.0\.reason_code）"),
+    (json.dumps({**_draft([_fact("supported")]), "facts2": [_fact("fact_error")]}), "字段校验失败（facts2）"),
+    (json.dumps({key: value for key, value in _draft([], coverage="none").items() if key != "facts"} | {"facts2": []}),
+     "字段校验失败（facts, facts2）"),
+    (_duplicate_facts([_fact("fact_error")], [_fact("supported")]), "JSON 含重复字段（facts）"),
+    (_duplicate_facts([_fact("fact_error")], [_fact("supported")])[:-2], "JSON 含重复字段（facts）"),
     (json.dumps(_draft([_fact("supported")]))[:-3], "JSON 语法错误"),  # last fact object is still open
     (json.dumps(_draft([_fact("supported", "周二开放")]), ensure_ascii=False).split('开放"')[0], "JSON 语法错误"),
     (json.dumps(_draft([_fact("supported")])) + ',{"fact":"未完成', "JSON 语法错误"),
@@ -217,6 +226,77 @@ def _reply(content="", tool_name=None, arguments=None):
         name=tool_name, arguments=json.dumps(arguments, ensure_ascii=False),
     ))] if tool_name else []
     return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content, tool_calls=calls))])
+
+
+@pytest.mark.asyncio
+async def test_empty_facts2_needs_no_retry_and_keeps_incomplete_coverage(monkeypatch):
+    fact = _fact("supported", "周二开放", fact="北区馆周二开放")
+    payload = {**_draft([fact]), "fact_count": 2, "facts2": []}
+    client = JudgeClient(JudgeConfig(name="test", base_url="https://model.example.test/v1"))
+    create = AsyncMock(return_value=_reply(json.dumps(payload)))
+    monkeypatch.setattr(client, "_llm_create", create)
+
+    item = EvalItem(id="q1", question="问", context="北区馆周二开放")
+    result = await FactCheckJudge(client, lambda _: pytest.fail("unexpected search")).evaluate(item, "答")
+
+    create.assert_awaited_once()
+    assert result.truthfulness == "unclear" and result.coverage == "incomplete"
+    assert [f.model_dump(exclude={"status"}) for f in result.facts] == [fact]
+
+
+@pytest.mark.asyncio
+async def test_final_output_retries_without_repeating_search_or_changing_temperature(monkeypatch, tmp_path):
+    client = JudgeClient(JudgeConfig(name="test", base_url="https://model.example.test/v1",
+                                     enable_web_search=True, temperature=0.2), trace_path=str(tmp_path / "trace.jsonl"))
+    fact = _fact("wrong_time_or_version", "周三开放", fact="周二开放")
+    first = _duplicate_facts([fact], [_fact("missing_evidence")])
+    replies = [
+        _reply(tool_name="web_search", arguments={"query": "开馆时间"}),
+        _reply(first), _reply('{"facts":['), _reply(json.dumps(_draft([fact]))),
+    ]
+    create = AsyncMock(side_effect=replies)
+    monkeypatch.setattr(client, "_llm_create", create)
+    queries = []
+
+    def search(query):
+        queries.append(query)
+        return [{"url": "https://source.example.test/a", "title": "公告", "snippet": "周三开放", "provider": "test"}]
+
+    result = await FactCheckJudge(client, search).evaluate(EvalItem(id="q1", question="哪天开放？"), "周二开放")
+
+    assert result.truthfulness == "nok" and [e.id for e in result.evidence] == ["E1"]
+    assert queries == ["开馆时间"] and len(result.search_calls) == 1
+    assert create.await_count == 4  # 1 tool-request round + 3 final output attempts
+    retry_requests = create.await_args_list[2:]
+    for call in retry_requests:
+        kwargs = call.args[0]
+        assert "tools" not in kwargs and "tool_choice" not in kwargs
+        assert kwargs["temperature"] == 0.2 and call.kwargs["max_attempts"] == 1
+        assert [m["content"] for m in kwargs["messages"] if m["role"] == "tool"] == [
+            "[E1] 公告\nURL: https://source.example.test/a\n摘要: 周三开放",
+        ]
+    assert "重复字段（facts）" in retry_requests[0].args[0]["messages"][-1]["content"]
+    assert "JSON 语法错误" in retry_requests[1].args[0]["messages"][-1]["content"]
+    trace = json.loads((tmp_path / "trace.jsonl").read_text().splitlines()[-1])
+    assert trace["final_output_attempts"] == 3 and trace["status"] == "success"
+    assert [r["final_output_attempt"] for r in trace["llm_rounds"][1:]] == [1, 2, 3]
+
+
+@pytest.mark.asyncio
+async def test_final_output_stops_at_three_attempts_and_reports_technical_failure(monkeypatch, tmp_path):
+    client = JudgeClient(JudgeConfig(name="test", base_url="https://model.example.test/v1"),
+                         trace_path=str(tmp_path / "trace.jsonl"))
+    payload = json.dumps({**_draft([_fact("supported")]), "facts2": [_fact("fact_error")]})
+    create = AsyncMock(side_effect=[_reply(payload), ProviderStreamError("临时超时", body={}, retriable=True), _reply(payload)])
+    monkeypatch.setattr(client, "_llm_create", create)
+
+    with pytest.raises(FactCheckOutputError, match="字段校验失败（facts2）.*不计入判定结果") as exc:
+        await FactCheckJudge(client, lambda _: pytest.fail("unexpected search")).evaluate(EvalItem(id="q1", question="问"), "答")
+
+    assert create.await_count == 3 and exc.value.raw_output == payload
+    trace = json.loads((tmp_path / "trace.jsonl").read_text().splitlines()[-1])
+    assert trace["final_output_attempts"] == 3 and trace["status"] == "invalid_output"
+    assert trace["llm_rounds"][1]["request_error"] == "ProviderStreamError"
 
 
 @pytest.mark.asyncio
