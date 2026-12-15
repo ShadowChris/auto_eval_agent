@@ -1,6 +1,6 @@
 """裁判可用的工具：web_search / fetch_page / calculate / python_run。
 
-- web_search：Tavily/SerpAPI/Bing 三选一联网搜索，外加内部搜索代理
+- web_search：多源并行搜索，支持 Tavily/SerpAPI/Bing 和内部搜索代理
   google（HMAC-SHA256 认证）和 search_internal（内部检索）；
 - fetch_page：抓取网页正文，深挖核实；
 - calculate：安全求值算术表达式（AST 白名单），核查计算题；
@@ -20,11 +20,13 @@ from functools import partial
 from urllib.parse import quote
 
 import httpx
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Callable, TypedDict, TypeVar
+from concurrent.futures import ThreadPoolExecutor, as_completed, wait
+from typing import Callable, NamedTuple, TypedDict, TypeVar
 from pydantic import SecretStr
 
-from .search_adapters import canonical_search_kind, legacy_search_target, load_search_deployment, request_internal_search
+from .search_adapters import (
+    canonical_search_kind, content_results, legacy_search_target, load_search_deployment, request_internal_search,
+)
 
 WEB_SEARCH_TOOL = {
     "type": "function",
@@ -91,10 +93,7 @@ def _search_tavily(query: str, topk: int, key: str) -> list[dict]:
     )
     r.raise_for_status()
     data = r.json()
-    return [
-        {"url": x.get("url", ""), "title": x.get("title", ""), "snippet": x.get("content", "")}
-        for x in data.get("results", [])
-    ][:topk]
+    return content_results(data.get("results", []), topk)
 
 
 def managed_tavily_request(query: str, topk: int, key: str, *, timeout: float = 5.0) -> list[dict]:
@@ -110,10 +109,7 @@ def managed_tavily_request(query: str, topk: int, key: str, *, timeout: float = 
     results = data.get("results") if isinstance(data, dict) else None
     if not isinstance(results, list) or not all(isinstance(item, dict) for item in results):
         raise ValueError("Invalid Tavily results")
-    return [
-        {"url": item.get("url", ""), "title": item.get("title", ""), "snippet": item.get("content", "")}
-        for item in results[:topk]
-    ]
+    return content_results(results, topk)
 
 
 def _search_serpapi(query: str, topk: int, key: str) -> list[dict]:
@@ -227,58 +223,82 @@ def _search_hit(provider: str, item: dict) -> SearchHit:
     }
 
 
+class ManagedSource(NamedTuple):
+    kind: str
+    revision: str
+    topk: int
+    request: Callable[[str, int, float], list[dict]]
+
+
 def managed_tavily_search(
     query: str, *, sources: tuple[tuple[str, SecretStr], ...], topk: int,
 ) -> list[str]:
     return managed_search(query, sources=tuple(
-        ("tavily", revision, lambda query, topk, timeout, key=key: managed_tavily_request(
+        ManagedSource("tavily", revision, topk, lambda query, topk, timeout, key=key: managed_tavily_request(
             query, topk, key.get_secret_value(), timeout=min(5.0, timeout),
         ))
         for revision, key in sources
-    ), topk=topk)
+    ))
 
 
-SearchRequest = Callable[[str, int, float], list[dict]]
+def _merge_results(
+    groups: list[tuple[str, list[dict]]], formatter: Callable[[str, dict], _SearchResult],
+) -> list[_SearchResult]:
+    """Round-robin by configured instance order, including multiple instances of the same kind."""
+    seen = set()
+    merged = []
+    for rank in range(max((len(items) for _, items in groups), default=0)):
+        for kind, items in groups:
+            if rank >= len(items):
+                continue
+            item = items[rank]
+            key = _dedupe_key(item)
+            if key not in seen:
+                seen.add(key)
+                merged.append(formatter(kind, item))
+    return merged
 
 
-def managed_search(
-    query: str, *, sources: tuple[tuple[str, str, SearchRequest], ...], topk: int,
-) -> list[str]:
-    return _managed_search(query, sources, topk, _format_search_result, "managed")
+def managed_search(query: str, *, sources: tuple[ManagedSource, ...]) -> list[str]:
+    return _managed_search(query, sources, _format_search_result, "managed")
 
 
-def managed_search_hits(
-    query: str, *, sources: tuple[tuple[str, str, SearchRequest], ...], topk: int,
-) -> list[SearchHit]:
-    return _managed_search(query, sources, topk, _search_hit, "managed-hits")
+def managed_search_hits(query: str, *, sources: tuple[ManagedSource, ...]) -> list[SearchHit]:
+    return _managed_search(query, sources, _search_hit, "managed-hits")
 
 
 def _managed_search(
-    query: str, sources: tuple[tuple[str, str, SearchRequest], ...], topk: int,
+    query: str, sources: tuple[ManagedSource, ...],
     formatter: Callable[[str, dict], _SearchResult], namespace: str,
 ) -> list[_SearchResult]:
-    """Try enabled instances in priority order; retry errors, not successful empty results."""
-    revisions = tuple((kind, revision) for kind, revision, _ in sources)
-    cache_key = f"{namespace}:{revisions}:{query}:{topk}"
+    if not sources:
+        return []
+    revisions = tuple((s.kind, s.revision, s.topk) for s in sources)
+    cache_key = f"{namespace}:{revisions}:{query}"
     now = time.monotonic()
     cached = _SEARCH_CACHE.get(cache_key)
     if cached and now - cached[0] < _SEARCH_TTL:
         return cached[1]
-    # Leave time for failover inside the judge's outer tool timeout (12s by default).
-    deadline = now + max(0.1, float(os.getenv("AUTO_EVAL_TOOL_TIMEOUT", "12")) - 0.5)
-    for index, (kind, _, request) in enumerate(sources):
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            break
-        try:
-            items = request(query, topk, remaining / (len(sources) - index))
-            results = [formatter(kind, item) for item in items]
-        except Exception:
+
+    # Leave time to return partial evidence before the judge's outer timeout.
+    budget = max(0.01, float(os.getenv("AUTO_EVAL_TOOL_TIMEOUT", "12")) - 0.5)
+    pool = ThreadPoolExecutor(max_workers=len(sources))
+    try:
+        futures = [pool.submit(s.request, query, s.topk, budget) for s in sources]
+        done, _ = wait(futures, timeout=budget)
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+    groups = []
+    for source, future in zip(sources, futures):
+        if future not in done or future.exception() is not None:
             continue
+        groups.append((source.kind, future.result()[:source.topk]))
+    results = _merge_results(groups, formatter)
+    # Never let an outage suppress a recovered source for the cache TTL.
+    if len(groups) == len(sources):
         _SEARCH_CACHE[cache_key] = (now, results)
-        return results
-    # Do not cache a service failure (e.g. temporary rate limiting).
-    return []
+    return results
 
 
 def web_search(query: str, providers=None, topk: int = 3) -> list[str]:
@@ -302,7 +322,7 @@ def _web_search(
     providers = list(dict.fromkeys(canonical_search_kind(p) for p in (providers or []) if p))
     if not providers:
         return []
-    ck = f"{cache_prefix}{','.join(sorted(providers))}:{query}:{topk}"
+    ck = f"{cache_prefix}{','.join(providers)}:{query}:{topk}"
     now = time.monotonic()
     # Deployment-owned legacy profiles can change without updating YAML.
     cacheable = not {"search_internal", "google"}.intersection(providers)
@@ -322,28 +342,7 @@ def _web_search(
             fut_to_p[ex.submit(_safe_search, fn, query, topk, key)] = p
         for fut in as_completed(fut_to_p):
             per_provider[fut_to_p[fut]] = fut.result()
-    # 交错轮询 + 去重：保证前几条来自不同源，多样性最好；避免某源霸榜
-    seen: set[str] = set()
-    merged: list[tuple[str, dict]] = []
-    ordered = [p for p in providers if p in per_provider]
-    max_len = max((len(per_provider[p]) for p in ordered), default=0)
-    limit = topk * 2
-    for i in range(max_len):
-        for p in ordered:
-            items = per_provider.get(p, [])
-            if i >= len(items):
-                continue
-            dk = _dedupe_key(items[i])
-            if dk in seen:
-                continue
-            seen.add(dk)
-            merged.append((p, items[i]))
-            if len(merged) >= limit:
-                break
-        if len(merged) >= limit:
-            break
-    # 格式化为字符串（带来源标注 [tavily]/[bing]，便于裁判判断出处权威性）
-    out = [formatter(p, item) for p, item in merged]
+    out = _merge_results([(p, per_provider[p][:topk]) for p in providers if p in per_provider], formatter)
     if cacheable:
         _SEARCH_CACHE[ck] = (now, out)
     return out

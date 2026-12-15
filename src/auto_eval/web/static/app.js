@@ -175,11 +175,6 @@ createApp({
     const searchProviderError = ref(false);
     const searchProviderForm = ref(emptySearchProviderForm());
     const enabledSearchProviders = computed(() => searchProviders.value.filter(provider => provider.enabled));
-    const automaticSearchProviders = computed(() => {
-      const providers = enabledSearchProviders.value;
-      const preferred = providers.find(provider => provider.is_default);
-      return preferred ? [preferred, ...providers.filter(provider => provider.id !== preferred.id)] : providers;
-    });
     const isMultiGroupMode = computed(() => mode.value === "operation_multi_group");
     const isVideoMode = computed(() => ["operation", "operation_multi_group", "rich_content", "rich_content_quality"].includes(mode.value));
     const text = ref("");
@@ -4235,7 +4230,7 @@ createApp({
     function emptySearchProviderForm() {
       return {
         id: "", name: "", kind: "tavily", base_url: "", endpoint_id: "", auth_id: "", paramsText: "", query: "",
-        api_key: "", max_concurrency: 8, enabled: true,
+        api_key: "", topk: 3, max_concurrency: 8, enabled: true,
       };
     }
 
@@ -4281,6 +4276,7 @@ createApp({
         endpoint_id: provider.endpoint_id || "",
         auth_id: provider.auth_id || "",
         paramsText: JSON.stringify(provider.params || {}, null, 2),
+        topk: provider.topk ?? 3,
         max_concurrency: provider.max_concurrency ?? 8,
         enabled: provider.enabled,
       } : emptySearchProviderForm();
@@ -4318,14 +4314,6 @@ createApp({
         editSearchProvider();
         await refreshSearchProviders();
         searchProviderMessage.value = "已保存，下次启动评估时生效。";
-      });
-    }
-
-    function setDefaultSearchProvider(provider) {
-      return runSearchProviderAction(async () => {
-        const data = await searchProviderRequest("/" + encodeURIComponent(provider.id) + "/default", "POST");
-        searchProviders.value = data.items;
-        searchProviderMessage.value = `已将「${provider.name}」设为默认，下次启动评估时生效。`;
       });
     }
 
@@ -4793,11 +4781,11 @@ createApp({
       providerMessage, providerError, onProviderChange, loadProviders, newProvider,
       editProvider, saveProvider, deleteProvider, testProvider,
       saveProviderDefault, clearProviderDefault,
-      searchProviders, enabledSearchProviders, automaticSearchProviders, selectedSearchProviderId, searchManagerOpen,
+      searchProviders, enabledSearchProviders, selectedSearchProviderId, searchManagerOpen,
       searchKindLabels,
       searchProviderBusy, searchProviderMessage, searchProviderError, searchProviderForm,
       changeSearchProviderKind, resetSearchProviderParams,
-      setDefaultSearchProvider, moveSearchProvider,
+      moveSearchProvider,
       editSearchProvider, saveSearchProvider, deleteSearchProvider, testSearchProvider, testSearchProviderDraft,
       concurrency, rateLimitRequests, rateLimitWindowSeconds, evalTimeout,
       executionMode, versionBusy, versionName, versionScope, versionPanelOpen, versionMode,

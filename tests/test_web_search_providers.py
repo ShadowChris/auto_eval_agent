@@ -2,7 +2,7 @@
 
 import json
 from concurrent.futures import ThreadPoolExecutor
-from threading import Event
+from threading import Barrier, Event
 
 import httpx
 import pytest
@@ -71,7 +71,7 @@ def test_manage_multiple_keys_without_exposing_credentials(store, monkeypatch):
     assert client.delete(f"{path}/{primary}").status_code == 404
 
 
-def test_default_is_first_then_saved_order_and_batches_keep_their_snapshot(store, monkeypatch):
+def test_aggregation_uses_saved_order_and_batches_keep_their_snapshot(store, monkeypatch):
     cfg = AppConfig(models=[], judges=[JudgeConfig(name="qa", enable_web_search=True)], rubrics=[])
     client = TestClient(server.app)
     path = "/api/search-providers"
@@ -82,36 +82,33 @@ def test_default_is_first_then_saved_order_and_batches_keep_their_snapshot(store
         return [row["name"] for row in rows]
 
     assert [provider.id for provider in store.resolve()] == [a, b, c]
-    preferred = client.post(f"{path}/{c}/default")
-    assert preferred.status_code == 200
-    assert names(preferred.json()["items"]) == ["A", "B", "C"]
-    assert [row["is_default"] for row in preferred.json()["items"]] == [False, False, True]
+    assert client.post(f"{path}/{c}/default").status_code == 404
     original = server._with_search_provider_config("single", {}, cfg)
 
     moved = client.post(f"{path}/{b}/move", json={"direction": "up"})
     assert moved.status_code == 200
     assert names(moved.json()["items"]) == ["B", "A", "C"]
-    assert "key-" not in moved.text and "key-" not in preferred.text
-    assert [row.id for row in SearchProviderStore(store.path.parent).resolve()] == [c, b, a]
-    assert [row.revision for row in store.resolve()] == [items[index]["revision"] for index in (2, 1, 0)]
+    assert "key-" not in moved.text
+    assert [row.id for row in SearchProviderStore(store.path.parent).resolve()] == [b, a, c]
+    assert [row.revision for row in store.resolve()] == [items[index]["revision"] for index in (1, 0, 2)]
 
     calls = []
 
     def request(query, topk, key, *, timeout):
         calls.append(key)
         if key == "key-C":
-            raise httpx.ReadTimeout("default unavailable")
-        return [{"title": "known"}]
+            raise httpx.ReadTimeout("unavailable")
+        return [{"snippet": key[-1]}]
 
     monkeypatch.setattr(tools, "managed_tavily_request", request)
     options = {}
     new = server._with_search_provider_config("single", options, cfg)
-    assert names(options["search_backend"]["providers"]) == ["C", "B", "A"]
-    assert new.eval_options._managed_search("query")
-    assert calls == ["key-C", "key-B"]
+    assert names(options["search_backend"]["providers"]) == ["B", "A", "C"]
+    assert new.eval_options._managed_search("query") == ["[tavily] B", "[tavily] A"]
+    assert sorted(calls) == ["key-A", "key-B", "key-C"]
     calls.clear()
-    assert original.eval_options._managed_search("query")
-    assert calls == ["key-C", "key-A"]
+    assert original.eval_options._managed_search("query") == ["[tavily] A", "[tavily] B"]
+    assert sorted(calls) == ["key-A", "key-B", "key-C"]
     calls.clear()
     explicit = server._with_search_provider_config("single", {"search_provider_id": c}, cfg)
     assert explicit.eval_options._managed_search("query") == []
@@ -121,28 +118,72 @@ def test_default_is_first_then_saved_order_and_batches_keep_their_snapshot(store
     assert names(store.list_public()) == ["B", "C", "A"]
 
 
-def test_disabling_or_deleting_a_default_uses_first_enabled_provider(store):
+def test_provider_topk_and_legacy_default(store):
     client = TestClient(server.app)
     path = "/api/search-providers"
-    a, b, c = (store.save(SearchProviderPayload(name=name, api_key=f"key-{name}"))["id"] for name in ("A", "B", "C"))
-    assert client.post(f"{path}/{b}/default").status_code == 200
-    assert client.put(f"{path}/{b}", json={"name": "B edited"}).json()["provider"]["is_default"]
-    disabled = client.put(f"{path}/{b}", json={"name": "B", "enabled": False})
-    assert disabled.status_code == 200 and not disabled.json()["provider"]["is_default"]
-    assert [row.id for row in store.resolve()] == [a, c]
-    assert client.post(f"{path}/{b}/default").status_code == 422
-    assert client.post(f"{path}/missing/default").status_code == 404
+    payload = {"name": "A", "api_key": "key-A"}
+    for bad in (0, 21, True, 1.5, "3"):
+        assert client.post(path, json={**payload, "topk": bad}).status_code == 422
+    a = client.post(path, json=payload).json()["provider"]
+    assert a["topk"] == 3
+    b = client.post(path, json={**payload, "name": "B", "topk": 5}).json()["provider"]
+    records = json.loads(store.path.read_text())
+    records[0].pop("topk")
+    records[1]["is_default"] = True
+    store.path.write_text(json.dumps(records))
+    assert [(s.name, s.topk) for s in store.resolve()] == [("A", 3), ("B", 5)]
+    url = f"{path}/{b['id']}"
+    assert client.put(url, json={"name": "B", "enabled": False}).json()["provider"]["topk"] == 5
+    assert [s.id for s in store.resolve()] == [a["id"]]
     assert client.post(f"{path}/missing/move", json={"direction": "down"}).status_code == 404
-    assert client.post(f"{path}/{a}/move", json={"direction": "left"}).status_code == 422
+    assert client.post(url + "/move", json={"direction": "left"}).status_code == 422
+    assert client.put(url, json={"name": "B", "topk": 2}).status_code == 200
+    assert [s.topk for s in store.resolve()] == [3, 2]
+    assert client.delete(url).status_code == 200
+    assert [s.id for s in store.resolve()] == [a["id"]]
 
-    assert client.put(f"{path}/{b}", json={"name": "B", "enabled": True}).status_code == 200
-    assert [row.id for row in store.resolve()] == [a, b, c]
-    assert client.post(f"{path}/{c}/default").status_code == 200
-    assert client.post(f"{path}/{b}/default").status_code == 200
-    assert [row["id"] for row in store.list_public() if row["is_default"]] == [b]
-    assert client.delete(f"{path}/{b}").status_code == 200
-    assert [row.id for row in store.resolve()] == [a, c]
-    assert not any(row["is_default"] for row in store.list_public())
+
+def test_parallel_topk_dedupe_and_interleaving_for_both_modes(store, monkeypatch):
+    cfg = AppConfig(models=[], judges=[], rubrics=[])
+    quotas = {"A": 4, "B": 2, "C": 3}
+    for name, quota in quotas.items():
+        store.save(SearchProviderPayload(name=name, api_key=name, topk=quota))
+    barrier = Barrier(3, timeout=2)
+    calls = []
+
+    def search(query, topk, key, *, timeout):
+        calls.append((key, topk))
+        barrier.wait()
+        return [{"snippet": key + str(i), "url": "https://test/" + ("A1" if key == "C" and i == 1 else key + str(i))}
+                for i in range(1, 6)]
+
+    monkeypatch.setattr(tools, "managed_tavily_request", search)
+    qa = server._with_search_provider_config("single", {}, cfg).eval_options
+    fact = server._with_search_provider_config("fact_check", {}, cfg).eval_options
+    expected = ["A1", "B1", "A2", "B2", "C2", "A3", "C3", "A4"]
+    assert qa._managed_search("q") == ["[tavily] " + s for s in expected]
+    assert [hit["snippet"] for hit in fact._managed_search_hits("q")] == expected
+    assert qa._managed_search("q")  # cached
+    assert sorted(calls) == sorted(list(quotas.items()) * 2)
+
+
+def test_slow_source_does_not_hide_fast_evidence_or_poison_cache(store, monkeypatch):
+    monkeypatch.setenv("AUTO_EVAL_TOOL_TIMEOUT", "0.7")
+    release = Event()
+
+    def slow(*args):
+        release.wait(2)
+        return [{"snippet": "slow"}]
+
+    sources = (
+        tools.ManagedSource("google", "a", 1, slow),
+        tools.ManagedSource("tavily", "b", 1, lambda *_: [{"snippet": "fast"}]),
+    )
+    try:
+        assert tools.managed_search("q", sources=sources) == ["[tavily] fast"]
+    finally:
+        release.set()
+    assert tools.managed_search("q", sources=sources) == ["[google] slow", "[tavily] fast"]
 
 
 def test_search_concurrency_setting_is_validated_persisted_and_defaults_for_old_records(store):
@@ -282,7 +323,7 @@ def test_tavily_probe_errors_are_actionable_and_do_not_echo_secrets(store, monke
     assert key not in response.text
 
 
-def test_search_retries_only_failed_requests_and_does_not_cache_total_failure(store, monkeypatch):
+def test_search_does_not_cache_total_or_partial_failure(store, monkeypatch):
     calls = []
     failures = {"first", "second"}
 
@@ -295,12 +336,15 @@ def test_search_retries_only_failed_requests_and_does_not_cache_total_failure(st
     monkeypatch.setattr(tools, "managed_tavily_request", request)
     sources = (("a", SecretStr("first")), ("b", SecretStr("second")), ("c", SecretStr("third")))
     assert tools.managed_tavily_search("query", sources=sources[:2], topk=3) == []
-    assert calls == ["first", "second"]
+    assert sorted(calls) == ["first", "second"]
     failures.remove("second")
     assert tools.managed_tavily_search("query", sources=sources[:2], topk=3) == []
-    assert calls == ["first", "second"] * 2
+    assert sorted(calls) == ["first", "first", "second", "second"]
+    failures.clear()
+    assert tools.managed_tavily_search("query", sources=sources[:2], topk=3) == []
+    assert sorted(calls[-2:]) == ["first", "second"]
     assert tools.managed_tavily_search("query", sources=sources, topk=3) == []
-    assert calls[-2:] == ["first", "second"]  # Successful empty result does not try third.
+    assert sorted(calls[-3:]) == ["first", "second", "third"]
 
 
 @pytest.mark.asyncio

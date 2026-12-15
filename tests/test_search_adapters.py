@@ -42,6 +42,10 @@ def test_adapter_signs_the_exact_sent_bytes_and_maps_results(deployment, monkeyp
         ]}},
     }
 
+    rows = response_data["google"]["data"] if kind == "google" else response_data[kind]["results"]["webreader_candidates"]
+    rows[:0] = [{}, {"content": None}, {"content": ""}, {"content": "   "}]
+    rows.append({"content": "超过限额"})
+
     class Session:
         def __enter__(self):
             return self
@@ -181,7 +185,7 @@ def test_web_search_settings_reject_browser_form_disguised_as_json(store):
     assert not store.path.exists()
 
 
-def test_web_priority_switches_across_kinds_only_on_failure_and_can_disable(deployment, store, monkeypatch):
+def test_web_aggregates_across_kinds_despite_empty_or_failed_sources_and_can_disable(deployment, store, monkeypatch):
     cfg = AppConfig(models=[], judges=[JudgeConfig(name="qa", enable_web_search=True)], rubrics=[],
                     eval_options=EvalOptions(search_provider="tavily"))
     spec = deployment.legacy["google"]
@@ -204,10 +208,10 @@ def test_web_priority_switches_across_kinds_only_on_failure_and_can_disable(depl
     monkeypatch.setattr(tools, "managed_tavily_request", call_tavily)
     options = {}
     runtime = server._with_search_provider_config("single", options, cfg)
-    assert runtime.eval_options._managed_search("empty") == []
-    assert calls == [("google", "google-key")]
+    assert runtime.eval_options._managed_search("empty") == ["[tavily] 标题：证据"]
+    assert sorted(calls) == [("google", "google-key"), ("tavily", "tavily-key")]
     assert runtime.eval_options._managed_search("failure") == ["[tavily] 标题：证据"]
-    assert calls[-2:] == [("google", "google-key"), ("tavily", "tavily-key")]
+    assert sorted(calls[-2:]) == [("google", "google-key"), ("tavily", "tavily-key")]
     assert options["search_backend"]["providers"][0]["kind"] == "google"
     assert "google-key" not in json.dumps(options)
 
