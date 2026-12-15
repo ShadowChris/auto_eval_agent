@@ -693,9 +693,9 @@
       <div class="row">
         <label>检索工具：
           <select v-model="selectedSearchProviderId" :disabled="searchProviderBusy">
-            <option value="">{{ automaticSearchProviders.length ? '自动（优先 ' + automaticSearchProviders[0].name + '）' : searchProviders.length ? '自动（已全部停用）' : '沿用服务端默认配置' }}</option>
+            <option value="">{{ enabledSearchProviders.length ? '并行聚合全部启用源（' + enabledSearchProviders.length + '）' : searchProviders.length ? '已全部停用' : '沿用服务端默认配置' }}</option>
             <option value="disabled">本批次关闭检索</option>
-            <option v-for="provider in enabledSearchProviders" :key="provider.id" :value="provider.id">{{ provider.name }} · {{ searchKindLabels[provider.kind] }}</option>
+            <option v-for="provider in enabledSearchProviders" :key="provider.id" :value="provider.id">仅使用 {{ provider.name }} · TopK {{ provider.topk }}</option>
             <option v-if="selectedSearchProviderId && selectedSearchProviderId!=='disabled' && !enabledSearchProviders.some(provider => provider.id === selectedSearchProviderId)"
               :value="selectedSearchProviderId" disabled>原搜索服务不可用，请重新选择</option>
           </select>
@@ -710,21 +710,17 @@
             <button type="button" @click="editSearchProvider()" :disabled="searchProviderBusy">新增</button>
           </div>
           <p v-if="!searchProviders.length" class="hint">暂无网页配置，可添加 Tavily、内部检索或内部 Google 代理。</p>
-          <p v-else class="hint">默认服务先用，失败后按列表从上到下尝试其他已启用服务。未设置默认时，从列表顶部开始。</p>
-          <p v-if="automaticSearchProviders.length" class="hint search-provider-order">自动尝试顺序：{{ automaticSearchProviders.map(provider => provider.name).join(' → ') }}</p>
+          <p v-else class="hint">聚合时并行请求所有启用源，按列表顺序交错展示并按 URL 去重。单个源失败不影响其他源。</p>
           <div v-for="(provider, index) in searchProviders" :key="provider.id" class="provider-list-item search-provider-item">
             <div>
               <strong>{{ provider.name }}</strong>
-              <span v-if="provider.is_default" class="search-provider-default">默认</span>
-              <small>{{ searchKindLabels[provider.kind] }} · {{ provider.enabled ? '已启用' : '已停用' }} · 并发上限 {{ provider.max_concurrency }}</small>
+              <small>{{ searchKindLabels[provider.kind] }} · {{ provider.enabled ? '已启用' : '已停用' }} · TopK {{ provider.topk }} · 并发上限 {{ provider.max_concurrency }}</small>
             </div>
             <div class="search-provider-actions">
               <button type="button" @click="moveSearchProvider(provider, 'up')" :disabled="searchProviderBusy || index===0"
                 :aria-label="'上移 ' + provider.name">上移</button>
               <button type="button" @click="moveSearchProvider(provider, 'down')" :disabled="searchProviderBusy || index===searchProviders.length-1"
                 :aria-label="'下移 ' + provider.name">下移</button>
-              <button v-if="provider.enabled && !provider.is_default" type="button" @click="setDefaultSearchProvider(provider)"
-                :disabled="searchProviderBusy" :aria-label="'设为默认 ' + provider.name">设为默认</button>
               <button type="button" @click="testSearchProvider(provider)" :disabled="searchProviderBusy">测试搜索</button>
               <button type="button" @click="editSearchProvider(provider)" :disabled="searchProviderBusy">编辑</button>
               <button type="button" class="btn-danger" @click="deleteSearchProvider(provider)" :disabled="searchProviderBusy">删除</button>
@@ -755,6 +751,8 @@
             <p class="hint">可填写接口支持的任意业务字段。运行时会填入实际 query{{ searchProviderForm.kind==='search_internal' ? '，并生成 sn' : '' }}；API Key 与签名标识请填在上方。</p>
             <div class="provider-form-actions"><button type="button" @click="resetSearchProviderParams">重置为示例请求体</button></div>
           </template>
+          <label>TopK（返回条数上限）<input v-model.number="searchProviderForm.topk" type="number" required min="1" max="20" step="1" aria-describedby="search-topk-hint"></label>
+          <p id="search-topk-hint" class="hint">每次检索先过滤空正文，再取前 1–20 条（默认 3）。内部检索和 Google 的召回数量由请求体控制，不足时不会追加请求。</p>
           <label>最大并发数<input v-model.number="searchProviderForm.max_concurrency" type="number" required min="1" max="64" step="1" aria-describedby="search-concurrency-hint"></label>
           <p id="search-concurrency-hint" class="hint">同一检索服务在各批次中共用并发上限（默认 8）。达到上限时，新请求会等待空位。</p>
           <label class="provider-enabled"><input v-model="searchProviderForm.enabled" type="checkbox"> 启用</label>

@@ -31,6 +31,8 @@ from ..judges.search_adapters import (
 from .provider_storage import STORE_LOCK, atomic_json_write, provider_fernet
 from .search_concurrency import SearchConcurrencyGate, SearchQueueTimeout
 
+DEFAULT_SEARCH_TOPK = 3
+MAX_SEARCH_TOPK = 20
 DEFAULT_SEARCH_CONCURRENCY = 8
 MAX_SEARCH_CONCURRENCY = 64
 _SEARCH_GATES: WeakValueDictionary[str, SearchConcurrencyGate] = WeakValueDictionary()
@@ -74,6 +76,7 @@ class SearchProviderPayload(SearchCredentialPayload):
     auth_id: str = Field(default="", max_length=128)
     params: dict = Field(default_factory=dict)
     priority: int | None = Field(default=None, ge=1, le=9999)
+    topk: int | None = Field(default=None, strict=True, ge=1, le=MAX_SEARCH_TOPK)
     max_concurrency: int | None = Field(default=None, strict=True, ge=1, le=MAX_SEARCH_CONCURRENCY)
     enabled: bool = True
 
@@ -107,6 +110,7 @@ class ResolvedSearchProvider:
     api_key: SecretStr
     target: InternalSearchTarget | None = None
     gate: SearchConcurrencyGate | None = None
+    topk: int = DEFAULT_SEARCH_TOPK
 
     @property
     def kind(self) -> SearchKind:
@@ -128,7 +132,7 @@ class ResolvedSearchProvider:
             return tools.managed_tavily_request(query, topk, key, timeout=min(remaining, 5.0))
 
     def public_snapshot(self) -> dict:
-        return {"id": self.id, "revision": self.revision, "name": self.name, "kind": self.kind}
+        return {"id": self.id, "revision": self.revision, "name": self.name, "kind": self.kind, "topk": self.topk}
 
 
 def _target(
@@ -165,6 +169,8 @@ class SearchProviderStore:
             isinstance(record, dict)
             and fields <= record.keys()
             and isinstance(record["priority"], int)
+            and type(record.get("topk", DEFAULT_SEARCH_TOPK)) is int
+            and 1 <= record.get("topk", DEFAULT_SEARCH_TOPK) <= MAX_SEARCH_TOPK
             and type(_max_concurrency(record)) is int
             and 1 <= _max_concurrency(record) <= MAX_SEARCH_CONCURRENCY
             and isinstance(record["key_encrypted"], str)
@@ -183,7 +189,7 @@ class SearchProviderStore:
             auth_id = auth_id or legacy_auth_id
         return {
             **{key: record[key] for key in ("id", "revision", "name", "kind", "priority", "enabled")},
-            "is_default": bool(record["enabled"] and record.get("is_default")),
+            "topk": record.get("topk", DEFAULT_SEARCH_TOPK),
             "max_concurrency": _max_concurrency(record),
             "endpoint_id": record.get("endpoint_id", ""),
             "base_url": record.get("base_url", ""),
@@ -226,7 +232,7 @@ class SearchProviderStore:
             record.update(
                 id=provider_id or uuid4().hex, revision=uuid4().hex,
                 key_encrypted=encrypted, params=params, base_url=base_url, endpoint_id=endpoint_id, auth_id=auth_id,
-                priority=priority, is_default=bool(payload.enabled and previous and previous.get("is_default")),
+                priority=priority, topk=payload.topk or (previous or {}).get("topk", DEFAULT_SEARCH_TOPK),
                 max_concurrency=payload.max_concurrency or _max_concurrency(previous or {}),
             )
             if previous is None:
@@ -236,19 +242,6 @@ class SearchProviderStore:
             atomic_json_write(self.path, records)
             _search_gate(record)
             return self._public(record)
-
-    def set_default(self, provider_id: str) -> list[dict]:
-        with STORE_LOCK:
-            records = self._load()
-            selected = next((record for record in records if record["id"] == provider_id), None)
-            if selected is None:
-                raise KeyError(provider_id)
-            if not selected["enabled"]:
-                raise ValueError("请先启用搜索服务，再设为默认")
-            for record in records:
-                record["is_default"] = record is selected
-            atomic_json_write(self.path, records)
-            return [self._public(record) for record in records]
 
     def move(self, provider_id: str, direction: Literal["up", "down"]) -> list[dict]:
         with STORE_LOCK:
@@ -288,8 +281,6 @@ class SearchProviderStore:
                 if records and not any(record["enabled"] for record in records):
                     return (), True
                 records = [record for record in records if record["enabled"]]
-                # Stable sort: try the default first, preserving list order for its backups.
-                records.sort(key=lambda record: not record.get("is_default", False))
             if not records:
                 return (), False
             deployment = load_search_deployment() if any(
@@ -306,7 +297,7 @@ class SearchProviderStore:
                     ResolvedSearchProvider(
                         id=record["id"], revision=record["revision"], name=record["name"],
                         api_key=SecretStr(fernet.decrypt(record["key_encrypted"].encode("ascii")).decode("utf-8")),
-                        target=target, gate=_search_gate(record),
+                        target=target, gate=_search_gate(record), topk=record.get("topk", DEFAULT_SEARCH_TOPK),
                     )
                     for record, target in zip(records, targets)
                 ), True
@@ -366,7 +357,7 @@ def create_search_provider_router(get_store: Callable[[], SearchProviderStore]) 
             return SearchProviderPayload.model_validate(await read_settings_json(request))
         except ValueError:
             # Do not expose Pydantic's raw input in a credential endpoint.
-            raise HTTPException(422, "搜索服务配置无效，请检查类型、名称、API Key 和最大并发数（1–64）") from None
+            raise HTTPException(422, "请检查类型、名称、API Key、TopK（1–20）和最大并发数（1–64）") from None
 
     @router.get("")
     def list_providers() -> dict:
@@ -398,17 +389,6 @@ def create_search_provider_router(get_store: Callable[[], SearchProviderStore]) 
     @router.put("/{provider_id}")
     async def update(provider_id: str, request: Request) -> dict:
         return await save_provider(request, provider_id)
-
-    @router.post("/{provider_id}/default")
-    def set_default(provider_id: str) -> dict:
-        try:
-            return {"items": get_store().set_default(provider_id)}
-        except KeyError as exc:
-            raise HTTPException(404, "搜索服务不存在") from exc
-        except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
-        except OSError as exc:
-            raise HTTPException(500, "无法保存默认搜索服务") from exc
 
     @router.post("/{provider_id}/move")
     def move(provider_id: str, payload: SearchProviderMovePayload) -> dict:

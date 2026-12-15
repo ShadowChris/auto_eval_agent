@@ -48,7 +48,7 @@ from ..query_images import attachment_image_fields
 from ..report.operation import OPERATION_REPORT_ASSETS, build_operation_report_html
 from ..table_dataset import convert_table
 from ..llm_stream import ProviderStreamError, build_openai_client, stream_chat_completion
-from ..judges.tools import managed_search, managed_search_hits
+from ..judges.tools import ManagedSource, managed_search, managed_search_hits
 from .parse_input import Mode, normalize_fact_check_item, normalize_single_item, operation_query_images, parse_jsonl, parse_text
 from .history import (
     build_operation_comparison_xlsx,
@@ -360,11 +360,11 @@ def _with_search_provider_config(mode: str, options: dict, runtime_cfg: AppConfi
         options["search_provider_id"] = selected
     options["search_backend"] = {"providers": [provider.public_snapshot() for provider in providers]}
     eval_options = runtime_cfg.eval_options.model_copy()
-    sources = tuple((provider.kind, provider.cache_revision, provider.request) for provider in providers)
+    sources = tuple(ManagedSource(p.kind, p.cache_revision, p.topk, p.request) for p in providers)
     if mode == "fact_check":
-        eval_options._managed_search_hits = partial(managed_search_hits, sources=sources, topk=eval_options.search_topk)
+        eval_options._managed_search_hits = partial(managed_search_hits, sources=sources)
     else:
-        eval_options._managed_search = partial(managed_search, sources=sources, topk=eval_options.search_topk)
+        eval_options._managed_search = partial(managed_search, sources=sources)
     return runtime_cfg.model_copy(update={"eval_options": eval_options})
 
 

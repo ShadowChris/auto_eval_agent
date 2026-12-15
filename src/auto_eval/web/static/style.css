@@ -486,11 +486,6 @@ select, input[type=number] { padding: 6px; border: 1px solid #d1d5db; border-rad
 .provider-list-item button { padding: 4px 7px; font-size: 12px; }
 .search-provider-item { flex-direction: column; overflow-wrap: anywhere; }
 .search-provider-actions { display: flex; flex-wrap: wrap; gap: 4px; }
-.search-provider-order { overflow-wrap: anywhere; }
-.search-provider-default {
-  display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 10px;
-  background: #dbeafe; color: #1e40af; font-size: 11px;
-}
 .fact-detail-row details { margin: 0; overflow-wrap: anywhere; }
 .fact-detail-row details + details { margin-top: 6px; }
 .fact-detail-row li { margin: 5px 0; }

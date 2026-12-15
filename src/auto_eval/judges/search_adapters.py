@@ -130,6 +130,25 @@ def legacy_search_target(kind: InternalKind, deployment: SearchDeployment) -> In
     return bind_search_target(deployment, kind, profile.endpoint_id, profile.params)
 
 
+def content_results(rows: list[dict], topk: int) -> list[dict]:
+    """Count only usable excerpts against the source's quota."""
+    results = []
+    for row in rows:
+        content = row.get("content")
+        if not isinstance(content, str) or not content.strip():
+            continue
+        url = row.get("url") or row.get("link")
+        title = row.get("title")
+        results.append({
+            "url": url if isinstance(url, str) else "",
+            "title": title if isinstance(title, str) else "",
+            "snippet": content.strip(),
+        })
+        if len(results) >= topk:
+            break
+    return results
+
+
 def request_internal_search(
     target: InternalSearchTarget, query: str, topk: int, key: str, *, timeout: float,
 ) -> list[dict]:
@@ -167,8 +186,4 @@ def request_internal_search(
         rows = wrapper.get("webreader_candidates") if isinstance(wrapper, dict) else None
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         raise ValueError("搜索服务返回了无法识别的结果")
-    return [
-        {"url": row.get("url") or row.get("link") or "", "title": row.get("title") or "", "snippet": row.get("content") or ""}
-        for row in rows
-        if row.get("content") or (target.kind == "google" and row.get("content", "") is not None)
-    ][:topk]
+    return content_results(rows, topk)
