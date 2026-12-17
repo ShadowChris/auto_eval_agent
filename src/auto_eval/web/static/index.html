@@ -38,11 +38,12 @@
   <h1>auto_eval 评估台 <small>批量输入 query · 批量输出评估结果</small></h1>
 
   <nav class="workspace-tabs" aria-label="评测工作区">
-    <button type="button" :class="{active: workspacePage!=='single'}" :aria-pressed="workspacePage!=='single'" @click="openEvaluationPage('operation')">任务类</button>
+    <button type="button" :class="{active: workspacePage!=='single' && workspacePage!=='fact_check'}" :aria-pressed="workspacePage!=='single' && workspacePage!=='fact_check'" @click="openEvaluationPage('operation')">任务类</button>
     <button type="button" :class="{active: workspacePage==='single'}" :aria-pressed="workspacePage==='single'" @click="openEvaluationPage('single')">垂域问答类</button>
+    <button type="button" :class="{active: workspacePage==='fact_check'}" :aria-pressed="workspacePage==='fact_check'" @click="openEvaluationPage('fact_check')">事实性校验</button>
   </nav>
 
-  <nav v-show="workspacePage!=='single'" class="operation-tabs" aria-label="任务类功能">
+  <nav v-show="workspacePage!=='single' && workspacePage!=='fact_check'" class="operation-tabs" aria-label="任务类功能">
     <button
       v-for="page in operationPages" :key="page.key" type="button"
       :class="{active: workspacePage===page.key}" :aria-current="workspacePage===page.key ? 'page' : null"
@@ -50,10 +51,13 @@
     >{{ page.label }}</button>
   </nav>
 
-  <div v-show="workspacePage==='evaluation' || workspacePage==='single'">
+  <div v-show="['evaluation','single','fact_check'].includes(workspacePage)">
 
-  <details class="history-section">
-    <summary>历史记录 · 全部模式（{{ historyTotal }}）<button @click.stop="loadHistory" :disabled="loadingHistory" style="margin-left:8px">刷新</button></summary>
+  <details class="history-section" :class="{'fact-history': factHistoryScope}">
+    <summary>
+      <span>{{ factHistoryScope ? '历史记录 · 事实性校验' : '历史记录 · 全部模式' }}（{{ historyTotal }}）</span>
+      <button type="button" @click.stop="loadHistory" :disabled="loadingHistory">刷新</button>
+    </summary>
     <p class="hint">批跑由服务端持续执行，刷新页面后可从这里加载实时进度；服务进程重启或手动中断时会保留已完成的题目。</p>
     <div v-if="workspacePage==='evaluation'" class="history-comparison-toolbar">
       <span>已选 {{ comparisonSelectedCount }}/5 个已完成任务类批次</span>
@@ -64,8 +68,15 @@
       <span class="hint">仅普通“任务类（录屏）”已完成记录可选；可与上传的评估结果集混合对比。</span>
     </div>
     <div class="table-scroll" v-if="historyItems.length">
-      <table class="grid history-table auto-table">
-        <thead><tr><th v-if="workspacePage==='evaluation'" class="history-comparison-select">对比</th><th>时间</th><th>数据集</th><th>模式</th><th>Provider / 模型</th><th>抽帧 / 标准</th><th>状态</th><th class="history-progress-cell">进度</th><th class="history-duration-cell">耗时</th><th>预览</th><th>操作</th><th>批跑备注</th></tr></thead>
+      <table class="grid history-table" :class="factHistoryScope ? 'fact-history-table' : 'auto-table'">
+        <thead><tr>
+          <th v-if="workspacePage==='evaluation'" class="history-comparison-select">对比</th>
+          <th class="history-time-cell">{{ factHistoryScope ? '更新时间' : '时间' }}</th><th>数据集</th>
+          <th v-if="!factHistoryScope">模式</th><th>{{ factHistoryScope ? '模型服务' : 'Provider / 模型' }}</th>
+          <th v-if="!factHistoryScope">抽帧 / 标准</th><th>{{ factHistoryScope ? '状态 / 进度' : '状态' }}</th>
+          <th v-if="!factHistoryScope" class="history-progress-cell">进度</th><th v-if="!factHistoryScope" class="history-duration-cell">耗时</th>
+          <th>{{ factHistoryScope ? '首题预览' : '预览' }}</th><th>操作</th><th>批跑备注</th>
+        </tr></thead>
         <tbody>
           <tr v-for="h in pagedHistoryItems" :key="h.task_id">
             <td v-if="workspacePage==='evaluation'" class="history-comparison-select">
@@ -77,7 +88,7 @@
                 @change="toggleHistoryComparisonItem(h, $event.target.checked)"
               >
             </td>
-            <td>{{ formatTime(h.updated_at || h.created_at) }}</td>
+            <td class="history-time-cell">{{ formatTime(h.updated_at || h.created_at) }}</td>
             <td class="history-dataset-cell">
               <div>{{ h.dataset_name || '未记录' }}</div>
               <div class="history-task-id" :title="h.task_id">task_id: {{ h.task_id }}</div>
@@ -86,27 +97,30 @@
               <div v-if="h.execution_mode==='extract_only'" class="history-task-id">仅抽帧 · 待评估</div>
               <div v-if="h.source_task_id" class="history-task-id">来源：{{ h.source_dataset_name || h.source_task_id }}</div>
             </td>
-            <td>{{ historyModeLabel(h) }}</td>
+            <td v-if="!factHistoryScope">{{ historyModeLabel(h) }}</td>
             <td>
               <div>{{ h.judge_provider || '角色默认配置' }}</div>
               <div class="history-task-id" v-if="h.judge_model">{{ h.judge_model }}</div>
             </td>
-            <td>
+            <td v-if="!factHistoryScope">
               <template v-if="h.mode==='operation'">
                 <div>抽帧：{{ historyKeyframeVersionLabel(h) }}</div>
                 <div>标准：{{ h.execution_mode==='extract_only' ? '未执行' : (operationVersionLabelById('standards', h.standard_version) || '未记录') }}</div>
               </template>
               <span v-else>—</span>
             </td>
-            <td><span class="history-status" :class="'history-status-'+h.status">{{ historyStatusLabel(h.status) }}</span></td>
-            <td class="history-progress-cell">{{ h.done }}/{{ h.total }}</td>
-            <td class="history-duration-cell">{{ formatHistoryDuration(h) }}</td>
-            <td>{{ h.preview }}</td>
-            <td style="white-space:nowrap">
+            <td>
+              <span class="history-status" :class="'history-status-'+h.status">{{ historyStatusLabel(h.status) }}</span>
+              <div v-if="factHistoryScope" class="fact-history-progress">{{ h.done }}/{{ h.total }} 题 · {{ formatHistoryDuration(h) }}</div>
+            </td>
+            <td v-if="!factHistoryScope" class="history-progress-cell">{{ h.done }}/{{ h.total }}</td>
+            <td v-if="!factHistoryScope" class="history-duration-cell">{{ formatHistoryDuration(h) }}</td>
+            <td><div :class="{'append-preview-cell': factHistoryScope}" :title="factHistoryScope ? h.preview : null">{{ h.preview }}</div></td>
+            <td class="history-actions-cell">
               <button
                 @click="loadHistoryTask(h.task_id)"
                 :disabled="loadingHistoryTaskId===h.task_id"
-              >{{ loadingHistoryTaskId===h.task_id ? '加载中…' : '加载' }}</button>
+              >{{ loadingHistoryTaskId===h.task_id ? '加载中…' : (factHistoryScope ? '查看结果' : '加载') }}</button>
               <button v-if="workspacePage==='evaluation' && canAppendHistoryItem(h)" @click="selectAppendTarget(h)">追加数据</button>
               <button v-if="isActiveHistoryStatus(h.status)" @click="cancelHistoryTask(h)" class="btn-warning">中断</button>
               <button @click="delHistory(h.task_id)" class="btn-danger" :disabled="isActiveHistoryStatus(h.status)">删除</button>
@@ -159,11 +173,13 @@
         </span>
       </template>
     </div>
-    <p v-else class="hint">暂无历史记录。</p>
+    <p v-else-if="loadingHistory" class="hint" role="status">正在加载历史记录…</p>
+    <p v-else-if="!historyLoadError" class="hint">{{ factHistoryScope ? '暂无事实性校验历史记录。' : '暂无历史记录。' }}</p>
+    <p v-if="historyLoadError" class="err" role="alert">{{ historyLoadError }}</p>
   </details>
   <section>
     <h2>① 批量输入</h2>
-    <p class="hint">{{ formatHint }}</p>
+    <p v-if="mode!=='fact_check'" class="hint">{{ formatHint }}</p>
 
     <div v-if="mode==='operation'" class="append-submit-config">
       <div class="append-submit-modes">
@@ -480,18 +496,55 @@
     </div>
 
     <div v-else>
-      <textarea v-model="text" rows="7" :placeholder="placeholder"></textarea>
-      <div class="row">
-        <input type="file" @change="onFile" accept=".jsonl,.txt,.csv,.json">
-        <button @click="doParse" :disabled="!text">解析预览</button>
-        <span v-if="errors.length" class="err">⚠ {{ errors.length }} 处解析错误（见控制台）</span>
-        <span v-if="items.length" class="ok">✓ 识别 {{ items.length }} 题</span>
+      <div v-if="mode==='fact_check'" class="op-import fact-input-panel">
+        <div class="op-import-row">
+          <button type="button" class="op-upload-btn" :disabled="running || factInputLoading" @click="factInputFile?.click()">{{ factInputSource==='file' ? '重新导入' : '导入事实性校验数据集' }}</button>
+          <input ref="factInputFile" type="file" accept=".jsonl,.txt" @change="importFactFile" hidden>
+          <button v-if="factInputSource" type="button" :disabled="running" @click="replaceFactInput()">清空输入</button>
+          <span v-if="datasetName" class="fact-file-name">{{ factInputSource ? '数据集' : '历史批次' }}：{{ datasetName }}</span>
+          <span v-if="factInputLoading" class="hint" role="status">正在解析数据…</span>
+          <span v-else-if="items.length || errors.length" class="ok" role="status">{{ factInputSource ? '可评估' : '历史输入' }} {{ items.length }} 条</span>
+          <span v-if="errors.length" class="err">{{ errors.length }} 行未导入</span>
+        </div>
+        <p v-if="!factInputSource && !items.length" class="hint fact-file-help">支持 JSONL、TXT。JSONL 需提供 <code>query</code> 和 <code>answer</code>，可选 <code>id</code> 和 <code>context</code>。</p>
+        <p v-if="factInputError" class="err fact-file-help" role="alert">{{ factInputError }}</p>
+        <details ref="factPastePanel" class="fact-paste-panel">
+          <summary>手动粘贴</summary>
+          <label for="fact-batch-text" class="fact-input-label">批量数据</label>
+          <p class="hint" id="fact-batch-format">每行一题：<code>问题 ||| 回答</code>；可用 <code>问题 ||| @context: 背景 ||| 回答</code> 补充上下文。</p>
+          <textarea id="fact-batch-text" v-model="text" rows="5" :placeholder="placeholder" :disabled="running || factInputLoading" @input="onFactPasteInput" aria-describedby="fact-batch-format"></textarea>
+          <button type="button" @click="parseFactPaste" :disabled="running || factInputLoading || !text.trim()">解析粘贴内容</button>
+        </details>
       </div>
-      <details v-if="errors.length"><summary>错误明细</summary><pre>{{ errors.join('\n') }}</pre></details>
-      <details v-if="items.length" open>
-        <summary>预览（{{ items.length }} 题）</summary>
+      <template v-else>
+        <textarea v-model="text" rows="7" :placeholder="placeholder"></textarea>
+        <div class="row">
+          <input type="file" @change="onFile" accept=".jsonl,.txt,.csv,.json">
+          <button @click="doParse" :disabled="!text">解析预览</button>
+          <span v-if="errors.length" class="err">⚠ {{ errors.length }} 处解析错误（见控制台）</span>
+          <span v-if="items.length" class="ok">✓ 识别 {{ items.length }} 题</span>
+        </div>
+      </template>
+      <details v-if="errors.length"><summary>错误明细（{{ errors.length }}）</summary><pre>{{ errors.join('\n') }}</pre></details>
+      <details v-if="items.length" :key="mode==='fact_check' ? factInputRevision : mode" :class="{'dataset-import-preview': mode==='fact_check'}" :open="mode!=='fact_check'">
+        <summary v-if="mode==='fact_check'" class="fact-preview-heading">查看数据 <strong>{{ items.length }} 条</strong></summary>
+        <summary v-else>预览（{{ items.length }} 题）</summary>
         <div class="table-scroll">
-          <table class="grid auto-table preview-table">
+          <table v-if="mode==='fact_check'" class="grid fact-preview-table">
+            <colgroup><col class="fact-preview-no"><col class="fact-preview-id"><col><col class="fact-preview-answer"><col><col class="fact-preview-action"></colgroup>
+            <thead><tr><th>序号</th><th>题号</th><th>问题（query）</th><th>回答（answer）</th><th>背景（context）</th><th>操作</th></tr></thead>
+            <tbody>
+              <tr v-for="entry in pagedPreviewItems" :key="'fact-preview-'+entry.index">
+                <td>{{ entry.index+1 }}</td>
+                <td class="fact-preview-id-cell">{{ entry.item.id ?? '—' }}</td>
+                <td><div class="append-preview-cell">{{ entry.item.query || '—' }}</div></td>
+                <td><div class="append-preview-cell">{{ entry.item.answer || '—' }}</div></td>
+                <td><div class="append-preview-cell" :class="{hint: !entry.item.context}">{{ entry.item.context || '未提供' }}</div></td>
+                <td><button type="button" class="result-action-button" :aria-label="'查看第 '+(entry.index+1)+' 条完整内容'" @click="openFactPreview(entry)">查看</button></td>
+              </tr>
+            </tbody>
+          </table>
+          <table v-else class="grid auto-table preview-table">
             <thead><tr><th>#</th><th v-for="k in previewKeys">{{ k }}</th></tr></thead>
             <tbody>
               <tr v-for="entry in pagedPreviewItems" :key="'preview-'+entry.index">
@@ -502,6 +555,7 @@
           </table>
         </div>
         <div class="pagination" v-if="previewPageCount>1">
+          <span v-if="mode==='fact_check'" class="page-size-fixed">每页 {{ pageSize }} 条</span>
           <button @click="changePreviewPage(-1)" :disabled="previewPage<=1">上一页</button>
           <template v-for="page in paginationPages(previewPage, previewPageCount)" :key="'preview-page-'+page">
             <span v-if="typeof page === 'string'" class="page-ellipsis">…</span>
@@ -514,6 +568,20 @@
           </span>
         </div>
       </details>
+      <dialog v-if="mode==='fact_check'" ref="factPreviewDialog" class="frame-preview-dialog fact-preview-dialog" aria-labelledby="fact-preview-title" @close="factPreviewEntry=null">
+        <div class="frame-preview-head">
+          <div>
+            <h2 id="fact-preview-title">第 {{ (factPreviewEntry?.index ?? 0)+1 }} 条 · 完整输入</h2>
+            <p v-if="factPreviewEntry?.item.id != null" class="history-task-id">题号：{{ factPreviewEntry.item.id }}</p>
+          </div>
+          <form method="dialog"><button type="submit">关闭</button></form>
+        </div>
+        <dl v-if="factPreviewEntry" class="fact-preview-fields">
+          <dt>问题</dt><dd>{{ factPreviewEntry.item.query || '—' }}</dd>
+          <dt>回答</dt><dd>{{ factPreviewEntry.item.answer || '—' }}</dd>
+          <dt>背景</dt><dd>{{ factPreviewEntry.item.context || '未提供' }}</dd>
+        </dl>
+      </dialog>
     </div>
   </section>
 
@@ -522,9 +590,10 @@
     <div class="row">
       <span class="lbl">裁判：</span>
       <label v-for="j in visibleJudges" class="chip">
-        <input type="checkbox" :value="j.name" v-model="selectedJudges" :disabled="mode==='operation' || mode==='operation_multi_group'"> {{ j.display || j.name }}
+        <input type="checkbox" :value="j.name" v-model="selectedJudges" :disabled="['operation','operation_multi_group','fact_check'].includes(mode)"> {{ j.display || j.name }}
       </label>
       <span v-if="mode==='operation' || mode==='operation_multi_group'" class="hint">任务类固定使用终端用户裁判</span>
+      <span v-if="mode==='fact_check'" class="hint">使用单裁判，只判相关性和真实性；所有待核验事实都有证据支持才算核验通过。</span>
     </div>
     <div class="row" v-if="mode==='rich_content_quality'">
       <span class="lbl">挂卡识别裁判：</span>
@@ -620,18 +689,19 @@
       <p v-if="providerMessage" class="provider-message" :class="{err:providerError,ok:!providerError}">{{ providerMessage }}</p>
     </div>
     </template>
-    <template v-if="mode==='single'">
+    <template v-if="hasSearchSettings">
       <div class="row">
-        <label>Tavily 检索：
+        <label>检索工具：
           <select v-model="selectedSearchProviderId" :disabled="searchProviderBusy">
-            <option value="">{{ enabledSearchProviders.length ? '自动（按优先级切换）' : '沿用服务端默认配置' }}</option>
-            <option v-for="provider in enabledSearchProviders" :key="provider.id" :value="provider.id">{{ provider.name }} · Tavily</option>
-            <option v-if="selectedSearchProviderId && !enabledSearchProviders.some(provider => provider.id === selectedSearchProviderId)"
+            <option value="">{{ enabledSearchProviders.length ? '并行聚合全部启用源（' + enabledSearchProviders.length + '）' : searchProviders.length ? '已全部停用' : '沿用服务端默认配置' }}</option>
+            <option value="disabled">本批次关闭检索</option>
+            <option v-for="provider in enabledSearchProviders" :key="provider.id" :value="provider.id">仅使用 {{ provider.name }} · TopK {{ provider.topk }}</option>
+            <option v-if="selectedSearchProviderId && selectedSearchProviderId!=='disabled' && !enabledSearchProviders.some(provider => provider.id === selectedSearchProviderId)"
               :value="selectedSearchProviderId" disabled>原搜索服务不可用，请重新选择</option>
           </select>
         </label>
         <button type="button" @click="searchManagerOpen=!searchManagerOpen">管理搜索服务</button>
-        <span class="hint">仅在垂域问答裁判调用联网搜索时使用。</span>
+        <span class="hint">垂域问答和事实性校验共用检索服务配置，只在裁判调用搜索时使用。</span>
       </div>
       <div v-if="searchManagerOpen" class="provider-manager" aria-label="搜索服务管理">
         <div class="provider-list">
@@ -639,32 +709,60 @@
             <strong>已保存的搜索服务</strong>
             <button type="button" @click="editSearchProvider()" :disabled="searchProviderBusy">新增</button>
           </div>
-          <p v-if="!searchProviders.length" class="hint">暂无网页配置，可添加多组 Tavily API Key。</p>
-          <div v-for="provider in searchProviders" :key="provider.id" class="provider-list-item">
+          <p v-if="!searchProviders.length" class="hint">暂无网页配置，可添加 Tavily、内部检索或内部 Google 代理。</p>
+          <p v-else class="hint">聚合时并行请求所有启用源，按列表顺序交错展示并按 URL 去重。单个源失败不影响其他源。</p>
+          <div v-for="(provider, index) in searchProviders" :key="provider.id" class="provider-list-item search-provider-item">
             <div>
               <strong>{{ provider.name }}</strong>
-              <small>Tavily · 优先级 {{ provider.priority }} · {{ provider.enabled ? '已启用' : '已停用' }}</small>
+              <small>{{ searchKindLabels[provider.kind] }} · {{ provider.enabled ? '已启用' : '已停用' }} · TopK {{ provider.topk }} · 并发上限 {{ provider.max_concurrency }}</small>
             </div>
-            <span>
+            <div class="search-provider-actions">
+              <button type="button" @click="moveSearchProvider(provider, 'up')" :disabled="searchProviderBusy || index===0"
+                :aria-label="'上移 ' + provider.name">上移</button>
+              <button type="button" @click="moveSearchProvider(provider, 'down')" :disabled="searchProviderBusy || index===searchProviders.length-1"
+                :aria-label="'下移 ' + provider.name">下移</button>
               <button type="button" @click="testSearchProvider(provider)" :disabled="searchProviderBusy">测试搜索</button>
               <button type="button" @click="editSearchProvider(provider)" :disabled="searchProviderBusy">编辑</button>
               <button type="button" class="btn-danger" @click="deleteSearchProvider(provider)" :disabled="searchProviderBusy">删除</button>
-            </span>
+            </div>
           </div>
         </div>
         <form class="provider-form" @submit.prevent="saveSearchProvider">
-          <h3>{{ searchProviderForm.id ? '编辑 Tavily 服务' : '新增 Tavily 服务' }}</h3>
+          <h3>{{ searchProviderForm.id ? '编辑检索服务' : '新增检索服务' }}</h3>
+          <label>工具类型
+            <select v-model="searchProviderForm.kind" @change="changeSearchProviderKind">
+              <option v-for="(name, kind) in searchKindLabels" :key="kind" :value="kind">{{ name }}</option>
+            </select>
+          </label>
           <label>显示名称<input v-model.trim="searchProviderForm.name" required maxlength="80" placeholder="例如 Tavily 主账号"></label>
           <label>API Key<input v-model.trim="searchProviderForm.api_key" type="password" autocomplete="new-password"
-            :required="!searchProviderForm.id" maxlength="512" :placeholder="searchProviderForm.id ? '留空保留原 Key' : '填写 Tavily API Key'"></label>
-          <label>优先级（数字越小越先用）<input v-model.number="searchProviderForm.priority" type="number" required min="1" max="9999" step="1"></label>
+            :required="!searchProviderForm.id" maxlength="512" :placeholder="searchProviderForm.id ? '不换类型或地址时可留空保留原 Key' : '填写 API Key'"></label>
+          <template v-if="searchProviderForm.kind!=='tavily'">
+            <label>完整接口 URL
+              <input v-model.trim="searchProviderForm.base_url" type="url" :required="!searchProviderForm.endpoint_id"
+                maxlength="2048" placeholder="https://search.example.com/api/search">
+            </label>
+            <p v-if="searchProviderForm.endpoint_id" class="hint">留空则沿用旧接口 {{ searchProviderForm.endpoint_id }}。</p>
+            <p class="hint">填写完整的 POST 接口地址，并确保评估服务能访问该地址。</p>
+            <label>签名标识（{{ searchProviderForm.kind==='google' ? 'cpId' : 'traffic_identity' }}）
+              <input v-model.trim="searchProviderForm.auth_id" required maxlength="128" autocomplete="off">
+            </label>
+            <label>请求体 JSON（模板）<textarea v-model="searchProviderForm.paramsText" rows="9" spellcheck="false"></textarea></label>
+            <p class="hint">可填写接口支持的任意业务字段。运行时会填入实际 query{{ searchProviderForm.kind==='search_internal' ? '，并生成 sn' : '' }}；API Key 与签名标识请填在上方。</p>
+            <div class="provider-form-actions"><button type="button" @click="resetSearchProviderParams">重置为示例请求体</button></div>
+          </template>
+          <label>TopK（返回条数上限）<input v-model.number="searchProviderForm.topk" type="number" required min="1" max="20" step="1" aria-describedby="search-topk-hint"></label>
+          <p id="search-topk-hint" class="hint">每次检索先过滤空正文，再取前 1–20 条（默认 3）。内部检索和 Google 的召回数量由请求体控制，不足时不会追加请求。</p>
+          <label>最大并发数<input v-model.number="searchProviderForm.max_concurrency" type="number" required min="1" max="64" step="1" aria-describedby="search-concurrency-hint"></label>
+          <p id="search-concurrency-hint" class="hint">同一检索服务在各批次中共用并发上限（默认 8）。达到上限时，新请求会等待空位。</p>
           <label class="provider-enabled"><input v-model="searchProviderForm.enabled" type="checkbox"> 启用</label>
+          <label>试搜关键词（可选）<input v-model.trim="searchProviderForm.query" maxlength="500" placeholder="留空使用默认测试词"></label>
           <div class="provider-form-actions">
             <button type="button" @click="testSearchProviderDraft"
               :disabled="searchProviderBusy || (!searchProviderForm.api_key && !searchProviderForm.id)">测试连通性</button>
             <button type="submit" class="primary" :disabled="searchProviderBusy">保存搜索服务</button>
           </div>
-          <p class="hint">试搜会发出一次 Tavily 请求，不会保存配置。编辑时不填新 Key，则测试已保存的 Key。</p>
+          <p class="hint">试搜只调用当前接口，不保存配置。不换类型或地址时，Key 留空可测试已保存的 Key。</p>
         </form>
       </div>
       <p v-if="searchProviderMessage" class="provider-message" role="status" :class="{err:searchProviderError,ok:!searchProviderError}">{{ searchProviderMessage }}</p>
@@ -885,6 +983,23 @@
       <span v-if="summary.solved_ok_rate!=null">OK率 {{ (summary.solved_ok_rate*100).toFixed(0) }}%</span>
       <span v-if="summary.needs_review_count">需人工复核 {{ summary.needs_review_count }} 条</span>
     </div>
+    <div v-if="mode==='fact_check' && summary?.truthfulness_counts" class="summary">
+      <span v-for="(label,key) in factRelevanceLabels" :key="key">{{ label }} {{ summary.relevance_counts?.[key] || 0 }}</span>
+    </div>
+    <div v-if="mode==='fact_check' && summary?.truthfulness_counts" class="summary">
+      <span v-for="(label,key) in factTruthfulnessLabels" :key="key">
+        {{ label }} {{ summary.truthfulness_counts[key] || 0 }}
+        <template v-if="summary.truthfulness_rates?.[key] != null">（{{ (summary.truthfulness_rates[key]*100).toFixed(1) }}%）</template>
+      </span>
+      <span class="hint">占比以 {{ summary.truthfulness_applicable }} 条适用结果为分母，不含不适用和技术失败。</span>
+    </div>
+    <details v-if="mode==='fact_check' && Object.keys(summary?.reason_counts || {}).length">
+      <summary>查看核验问题分布</summary>
+      <div class="summary">
+        <span v-for="(count,key) in summary.reason_counts" :key="key">{{ factReasonLabels[key] || key }} {{ count }} 题</span>
+        <span class="hint">同一题可有多种原因，同一种原因只计一次。</span>
+      </div>
+    </details>
     <details
       v-if="mode==='operation' && !isMultiGroupMode && taskId"
       class="dataset-maintenance"
@@ -1217,7 +1332,7 @@
       </div>
     </div>
     <div v-else ref="resultBrowser" class="result-browser">
-      <div v-if="mode!=='compare'" class="skill-tabs">
+      <div v-if="mode!=='compare' && mode!=='fact_check'" class="skill-tabs">
         <button v-for="s in skillTabs" :key="s.key" :class="{active:activeSkill===s.key}" @click="selectSkill(s.key)">
           {{ s.label }} {{ s.count }}
         </button>
@@ -1233,7 +1348,17 @@
       </div>
       <div class="result-filters">
         <input v-model="resultQuery" @input="resetResultPage" placeholder="搜索题号、query、context、回答或理由">
-        <select v-if="mode!=='compare' && mode!=='rich_content' && loadedTaskOptions.execution_mode!=='extract_only'" v-model="correctnessFilter" @change="resetResultPage">
+        <template v-if="mode==='fact_check'">
+          <select v-model="problemDimFilter" @change="resetResultPage" aria-label="按相关性筛选">
+            <option value="">全部相关性</option>
+            <option v-for="(label,key) in factRelevanceLabels" :key="key" :value="key">{{ label }}</option>
+          </select>
+          <select v-model="correctnessFilter" @change="resetResultPage" aria-label="按真实性筛选">
+            <option value="">全部真实性</option>
+            <option v-for="(label,key) in factTruthfulnessLabels" :key="key" :value="key">{{ label }}</option>
+          </select>
+        </template>
+        <select v-else-if="mode!=='compare' && mode!=='rich_content' && loadedTaskOptions.execution_mode!=='extract_only'" v-model="correctnessFilter" @change="resetResultPage">
           <option value="">全部判定</option>
           <template v-if="mode==='operation'">
             <option value="ok">完成</option>
@@ -1247,11 +1372,11 @@
             <option value="unclear">不清楚</option>
           </template>
         </select>
-        <select v-if="mode!=='compare' && mode!=='rich_content' && loadedTaskOptions.execution_mode!=='extract_only'" v-model="problemDimFilter" @change="resetResultPage">
+        <select v-if="mode!=='fact_check' && mode!=='compare' && mode!=='rich_content' && loadedTaskOptions.execution_mode!=='extract_only'" v-model="problemDimFilter" @change="resetResultPage">
           <option value="">全部维度</option>
           <option v-for="d in rubricDims" :key="d" :value="d">{{ d }}存在问题</option>
         </select>
-        <span v-if="problemDimFilter" class="active-filter">
+        <span v-if="mode!=='fact_check' && problemDimFilter" class="active-filter">
           正在查看「{{ problemDimFilter }}」问题题目
           <button @click="clearDimensionDrillDown">清除</button>
         </span>
@@ -1386,7 +1511,53 @@
                 </td>
               </tr>
               <tr v-if="r.error" class="result-error-detail"><td colspan="99">评估失败：{{ r.error }}</td></tr>
-              <tr v-if="r.tool_trace && r.tool_trace.length" class="trace">
+              <tr v-if="mode==='fact_check' && (r.truthfulness || r.search_calls?.length)" class="fact-detail-row">
+                <td colspan="99">
+                  <details v-if="r.truthfulness">
+                    <summary>查看判定理由与证据（{{ r.facts?.length || 0 }} 条待核验事实）</summary>
+                    <p><strong>相关性：</strong>{{ r.relevance_reason }}</p>
+                    <p><strong>真实性：</strong>{{ r.truthfulness_reason }}</p>
+                    <ul v-if="r.facts?.length">
+                      <li v-for="(fact,index) in r.facts" :key="index">
+                        <strong>{{ fact.fact }}</strong>：{{ factFindingLabels[fact.status] }} · {{ fact.reason }}
+                        <span v-if="factReasonLabels[fact.reason_code]">（{{ factReasonLabels[fact.reason_code] }}）</span>
+                        <ul v-if="fact.citations?.length">
+                          <li v-for="citation in fact.citations" :key="citation.evidence_id + citation.quote">{{ citation.evidence_id }}：「{{ citation.quote }}」</li>
+                        </ul>
+                      </li>
+                    </ul>
+                    <ul v-if="r.evidence?.length">
+                      <li v-for="source in r.evidence" :key="source.id">
+                        <strong>{{ source.id }}</strong> ·
+                        <a v-if="source.url && /^https?:\/\//i.test(source.url)" :href="source.url" target="_blank" rel="noopener noreferrer">{{ source.title || source.url }}</a>
+                        <span v-else>{{ source.title }}</span>：{{ source.excerpt }}
+                      </li>
+                    </ul>
+                    <p v-if="r.truncated" class="hint">达到查证轮次上限，按已取得的证据判定。</p>
+                    <p v-if="r.tool_trace?.length" class="hint">查证轨迹：{{ r.tool_trace.join(' ｜ ') }}</p>
+                  </details>
+                  <details>
+                    <summary>检索记录 · web_search 调用 {{ factSearchCalls(r).length }} 次</summary>
+                    <p v-if="!factSearchCalls(r).length" class="hint">本题未调用 web_search。</p>
+                    <ol v-else class="fact-search-list">
+                      <li v-for="(call,callIndex) in factSearchCalls(r)" :key="callIndex">
+                        <strong>关键词：</strong>{{ call.query || '未记录' }}
+                        <span class="hint"> · {{ call.status==='ok' ? `命中 ${call.hits?.length ?? call.legacyHitCount} 条` : factSearchStatusLabels[call.status] }}</span>
+                        <p v-if="call.legacyHitCount > 0" class="hint">这条历史记录仅保存了关键词和命中数。</p>
+                        <ul v-if="call.hits?.length">
+                          <li v-for="(hit,hitIndex) in call.hits" :key="hitIndex">
+                            <a v-if="hit.url && /^https?:\/\//i.test(hit.url)" :href="hit.url" target="_blank" rel="noopener noreferrer">{{ hit.title || hit.url }}</a>
+                            <span v-else>{{ hit.title }}</span>
+                            <span v-if="hit.provider" class="hint"> · {{ hit.provider }}</span>
+                            <p v-if="hit.excerpt">{{ hit.excerpt }}</p>
+                          </li>
+                        </ul>
+                      </li>
+                    </ol>
+                  </details>
+                </td>
+              </tr>
+              <tr v-if="mode!=='fact_check' && r.tool_trace && r.tool_trace.length" class="trace">
                 <td colspan="99">🔍 裁判查证轨迹：{{ r.tool_trace.join('  |  ') }}</td>
               </tr>
             </template>

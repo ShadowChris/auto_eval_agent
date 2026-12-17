@@ -1,7 +1,7 @@
 """裁判可用的工具：web_search / fetch_page / calculate / python_run。
 
-- web_search：Tavily/SerpAPI/Bing 三选一联网搜索，外加内部搜索代理
-  google（HMAC-SHA256 认证）和 search_plan_internal（搜索规划引擎）；
+- web_search：多源并行搜索，支持 Tavily/SerpAPI/Bing 和内部搜索代理
+  google（HMAC-SHA256 认证）和 search_internal（内部检索）；
 - fetch_page：抓取网页正文，深挖核实；
 - calculate：安全求值算术表达式（AST 白名单），核查计算题；
 - python_run：受限执行 Python（子进程+超时），核查编程/逻辑题（默认关，注意安全）。
@@ -9,22 +9,24 @@
 from __future__ import annotations
 
 import ast
-import json
+import ipaddress
 import operator
 import os
+import socket
 import subprocess
 import sys
 import time
 from functools import partial
 from urllib.parse import quote
-from os import urandom
-import hashlib, hmac, uuid
 
 import httpx
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Callable
-import requests
+from concurrent.futures import ThreadPoolExecutor, as_completed, wait
+from typing import Callable, NamedTuple, TypedDict, TypeVar
 from pydantic import SecretStr
+
+from .search_adapters import (
+    canonical_search_kind, content_results, legacy_search_target, load_search_deployment, request_internal_search,
+)
 
 WEB_SEARCH_TOOL = {
     "type": "function",
@@ -79,7 +81,8 @@ PYTHON_RUN_TOOL = {
 }
 
 _KEY_ENV = {"tavily": "TAVILY_API_KEY", "serpapi": "SERPAPI_API_KEY", "bing": "BING_API_KEY", "jina": "JINA_API_KEY",
-            "google": "GOOGLE_INTERNAL_API_KEY", "search_plan_internal": "SEARCH_PLAN_INTERNAL_API_KEY"}
+            "google": "GOOGLE_INTERNAL_API_KEY", "search_internal": "SEARCH_INTERNAL_API_KEY",
+            "search_plan_internal": "SEARCH_PLAN_INTERNAL_API_KEY"}
 
 def _search_tavily(query: str, topk: int, key: str) -> list[dict]:
     r = httpx.post(
@@ -90,10 +93,7 @@ def _search_tavily(query: str, topk: int, key: str) -> list[dict]:
     )
     r.raise_for_status()
     data = r.json()
-    return [
-        {"url": x.get("url", ""), "title": x.get("title", ""), "snippet": x.get("content", "")}
-        for x in data.get("results", [])
-    ][:topk]
+    return content_results(data.get("results", []), topk)
 
 
 def managed_tavily_request(query: str, topk: int, key: str, *, timeout: float = 5.0) -> list[dict]:
@@ -109,10 +109,7 @@ def managed_tavily_request(query: str, topk: int, key: str, *, timeout: float = 
     results = data.get("results") if isinstance(data, dict) else None
     if not isinstance(results, list) or not all(isinstance(item, dict) for item in results):
         raise ValueError("Invalid Tavily results")
-    return [
-        {"url": item.get("url", ""), "title": item.get("title", ""), "snippet": item.get("content", "")}
-        for item in results[:topk]
-    ]
+    return content_results(results, topk)
 
 
 def _search_serpapi(query: str, topk: int, key: str) -> list[dict]:
@@ -165,109 +162,33 @@ def _search_jina(query: str, topk: int, key: str) -> list[dict]:
 
 
 def _search_google(query: str, topk: int, key: str) -> list[dict]:
-    """内部 Google 搜索代理（HMAC-SHA256 认证）。
-
-    使用 requests 而非 httpx：该 API 的 body header 包含非 ASCII 内容，
-    httpx 的 header 编码校验严格导致 504，而 requests 兼容良好。
-    """
-
-    _GOOGLE_INTERNAL_HOST = "http://10.31.22.115:51516/Opendata_Platform/test/v1/query/get_google_result"
-    _GOOGLE_INTERNAL_CP_ID = "56EFB6A2012FD215"
-
-    body = {
-        "country": "cn", "dev": "pc", "engine": "google", "lang": "zh",
-        "page": 20, "query": query, "tbm": "all",
-        "hasContent": "true", "requestTime": 6, "cacheTime": 1,
-    }
-
-    body_json = json.dumps(body, separators=(",", ":"), ensure_ascii=False)
-    random = urandom(32).hex().upper()
-    timestamp = str(int(time.time() * 1000))
-    msg = timestamp + random + body_json
-
-    hmac_digest = hmac.new(key.encode("utf-8"), msg.encode("utf-8"), digestmod=hashlib.sha256).digest()
-    auth_code = hmac_digest.hex().upper()
-
-    body_encoded = body_json.encode("utf-8")
-    headers = {
-        "Content-Type": "application/json",
-        "timestamp": timestamp, "authCode": auth_code, "random": random,
-        "cpId": _GOOGLE_INTERNAL_CP_ID,
-        "body": body_encoded.decode("latin-1"),  # requests 兼容 latin-1 编码的非 ASCII header
-    }
-
-    r = requests.post(_GOOGLE_INTERNAL_HOST, headers=headers, data=body_encoded, timeout=20, verify=False)
-    r.raise_for_status()
-    data = (r.json()).get("data", [])
-    if not data:
-        return []
-    results: list[dict] = []
-    for item in data:
-        content = item.get("content", "")
-        if content is None:
-            continue
-        results.append({
-            "url": item.get("url", item.get("link", "")),
-            "title": item.get("title", ""),
-            "snippet": content,
-        })
-    return results[:topk]
+    target = legacy_search_target("google", load_search_deployment())
+    return request_internal_search(target, query, topk, key, timeout=20) if target else []
 
 
-def _search_search_plan_internal(query: str, topk: int, key: str) -> list[dict]:
-    """内部搜索规划引擎（HMAC-SHA256 认证），从 webreader_candidates 提取结果。"""
+def _search_internal(query: str, topk: int, key: str) -> list[dict]:
+    target = legacy_search_target("search_internal", load_search_deployment())
+    return request_internal_search(target, query, topk, key, timeout=20) if target else []
 
-    _SEARCH_PLAN_HOST = "http://10.97.130.186:3399/search-gpt"
-    _SEARCH_PLAN_SOURCE = "CC002600"
 
-    sn = f"auto_eval_agent_{uuid.uuid4().hex[:8]}_{int(time.time() * 1000)}"
-    req_body = {
-        "query": query, "sn": "document_" + sn, "from": _SEARCH_PLAN_SOURCE,
-        "sregion": "cn",
-        "need_box_ids": [
-            "108", "1801", "1311", "109", "200", "9003", "9007", "2601", "2602",
-            "11004", "1200", "1221", "1260", "1430", "1002", "1000", "1001",
-            "1112", "1113", "1114", "105", "1301", "1448", "1449", "1012",
-            "1014", "1013", "1011", "2100", "2102", "2103", "1211", "1230",
-            "1310", "1250", "8620", "8621", "8622", "8628", "1051", "4451",
-            "1053", "8400", "8401", "8402", "8410", "8411", "1900044",
-            "1900045", "1900046", "1900015", "1900011", "1900071", "1900006",
-            "1900070", "1900013", "1900040", "1900023", "9995", "7720", "7721",
-            "7722", "7723", "7724", "1900043", "2602", "9010",
-        ],
-    }
+_search_search_plan_internal = _search_internal  # Compatibility for old direct imports.
 
-    payload = json.dumps(req_body)
-    timestamp2 = str(int(time.time() * 1000))
-    value = f"timestamp={timestamp2}&url=/search-gpt&body={payload.replace(chr(10), '')}"
-    hmac_obj = hmac.new(key.encode("utf-8"), value.encode("utf-8"), hashlib.sha256)
-    headers = {
-        "Authorization": hmac_obj.hexdigest(),
-        "timestamp": timestamp2,
-        "Content-Type": "application/json",
-        "x-traffic-identity": "total_harmony",
-    }
 
-    try:
-        r = requests.post(_SEARCH_PLAN_HOST, headers=headers, data=payload.encode(), timeout=20)
-        r.raise_for_status()
-        data = (r.json()).get("results", {}).get("webreader_candidates", [])
-        results: list[dict] = []
-        for item in data:
-            if item.get("content"):
-                results.append({
-                    "url": item.get("url", item.get("link", "")),
-                    "title": item.get("title", ""),
-                    "snippet": item.get("content", ""),
-                })
-        return results[:topk]
-    except Exception:
-        return []
+_SEARCH_FUNCS = {
+    "tavily": _search_tavily, "serpapi": _search_serpapi, "bing": _search_bing, "jina": _search_jina,
+    "google": _search_google, "search_internal": _search_internal,
+}
 
-_SEARCH_FUNCS = {"tavily": _search_tavily, "serpapi": _search_serpapi, "bing": _search_bing, "jina": _search_jina,
-                 "google": _search_google, "search_plan_internal": _search_search_plan_internal}
 
-_SEARCH_CACHE: dict[str, tuple[float, list[str]]] = {}
+class SearchHit(TypedDict):
+    provider: str
+    title: str
+    url: str
+    snippet: str
+
+
+_SearchResult = TypeVar("_SearchResult", str, SearchHit)
+_SEARCH_CACHE: dict[str, tuple[float, list[str] | list[SearchHit]]] = {}
 _SEARCH_TTL = 3600  # 秒，相同 query 在 TTL 内复用结果（去重，省 API 调用）
 
 
@@ -293,34 +214,91 @@ def _format_search_result(provider: str, item: dict) -> str:
     return f"[{provider}] {title}：{snippet}" if title else f"[{provider}] {snippet}"
 
 
+def _search_hit(provider: str, item: dict) -> SearchHit:
+    return {
+        "provider": provider,
+        "title": str(item.get("title") or "").strip(),
+        "url": str(item.get("url") or "").strip(),
+        "snippet": str(item.get("snippet") or "").strip(),
+    }
+
+
+class ManagedSource(NamedTuple):
+    kind: str
+    revision: str
+    topk: int
+    request: Callable[[str, int, float], list[dict]]
+
+
 def managed_tavily_search(
     query: str, *, sources: tuple[tuple[str, SecretStr], ...], topk: int,
 ) -> list[str]:
-    """Try enabled credentials in priority order; retry failures, not empty successful responses."""
-    revisions = tuple(revision for revision, _ in sources)
-    cache_key = f"managed-tavily:{revisions}:{query}:{topk}"
+    return managed_search(query, sources=tuple(
+        ManagedSource("tavily", revision, topk, lambda query, topk, timeout, key=key: managed_tavily_request(
+            query, topk, key.get_secret_value(), timeout=min(5.0, timeout),
+        ))
+        for revision, key in sources
+    ))
+
+
+def _merge_results(
+    groups: list[tuple[str, list[dict]]], formatter: Callable[[str, dict], _SearchResult],
+) -> list[_SearchResult]:
+    """Round-robin by configured instance order, including multiple instances of the same kind."""
+    seen = set()
+    merged = []
+    for rank in range(max((len(items) for _, items in groups), default=0)):
+        for kind, items in groups:
+            if rank >= len(items):
+                continue
+            item = items[rank]
+            key = _dedupe_key(item)
+            if key not in seen:
+                seen.add(key)
+                merged.append(formatter(kind, item))
+    return merged
+
+
+def managed_search(query: str, *, sources: tuple[ManagedSource, ...]) -> list[str]:
+    return _managed_search(query, sources, _format_search_result, "managed")
+
+
+def managed_search_hits(query: str, *, sources: tuple[ManagedSource, ...]) -> list[SearchHit]:
+    return _managed_search(query, sources, _search_hit, "managed-hits")
+
+
+def _managed_search(
+    query: str, sources: tuple[ManagedSource, ...],
+    formatter: Callable[[str, dict], _SearchResult], namespace: str,
+) -> list[_SearchResult]:
+    if not sources:
+        return []
+    revisions = tuple((s.kind, s.revision, s.topk) for s in sources)
+    cache_key = f"{namespace}:{revisions}:{query}"
     now = time.monotonic()
     cached = _SEARCH_CACHE.get(cache_key)
     if cached and now - cached[0] < _SEARCH_TTL:
         return cached[1]
-    # Leave time for failover inside the judge's outer tool timeout (12s by default).
-    deadline = now + max(0.1, float(os.getenv("AUTO_EVAL_TOOL_TIMEOUT", "12")) - 0.5)
-    for index, (_, key) in enumerate(sources):
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            break
-        try:
-            items = managed_tavily_request(
-                query, topk, key.get_secret_value(),
-                timeout=min(5.0, remaining / (len(sources) - index)),
-            )
-            results = [_format_search_result("tavily", item) for item in items]
-        except Exception:
+
+    # Leave time to return partial evidence before the judge's outer timeout.
+    budget = max(0.01, float(os.getenv("AUTO_EVAL_TOOL_TIMEOUT", "12")) - 0.5)
+    pool = ThreadPoolExecutor(max_workers=len(sources))
+    try:
+        futures = [pool.submit(s.request, query, s.topk, budget) for s in sources]
+        done, _ = wait(futures, timeout=budget)
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+    groups = []
+    for source, future in zip(sources, futures):
+        if future not in done or future.exception() is not None:
             continue
+        groups.append((source.kind, future.result()[:source.topk]))
+    results = _merge_results(groups, formatter)
+    # Never let an outage suppress a recovered source for the cache TTL.
+    if len(groups) == len(sources):
         _SEARCH_CACHE[cache_key] = (now, results)
-        return results
-    # Do not cache a service failure (e.g. temporary rate limiting).
-    return []
+    return results
 
 
 def web_search(query: str, providers=None, topk: int = 3) -> list[str]:
@@ -328,14 +306,27 @@ def web_search(query: str, providers=None, topk: int = 3) -> list[str]:
 
     providers: str | list[str]（tavily/serpapi/bing）；配几个用几个，缺 key 的源自动跳过。
     """
+    return _web_search(query, providers, topk, _format_search_result, "")
+
+
+def web_search_hits(query: str, providers=None, topk: int = 3) -> list[SearchHit]:
+    return _web_search(query, providers, topk, _search_hit, "hits:")
+
+
+def _web_search(
+    query: str, providers, topk: int,
+    formatter: Callable[[str, dict], _SearchResult], cache_prefix: str,
+) -> list[_SearchResult]:
     if isinstance(providers, str):
         providers = [providers]
-    providers = [p for p in (providers or []) if p]
+    providers = list(dict.fromkeys(canonical_search_kind(p) for p in (providers or []) if p))
     if not providers:
         return []
-    ck = f"{','.join(sorted(providers))}:{query}:{topk}"
+    ck = f"{cache_prefix}{','.join(providers)}:{query}:{topk}"
     now = time.monotonic()
-    if ck in _SEARCH_CACHE and now - _SEARCH_CACHE[ck][0] < _SEARCH_TTL:
+    # Deployment-owned legacy profiles can change without updating YAML.
+    cacheable = not {"search_internal", "google"}.intersection(providers)
+    if cacheable and ck in _SEARCH_CACHE and now - _SEARCH_CACHE[ck][0] < _SEARCH_TTL:
         return _SEARCH_CACHE[ck][1]
     # 并行调各源（线程池），每源各自容错；缺 key / 不支持的源自动跳过
     per_provider: dict[str, list[dict]] = {}
@@ -343,46 +334,60 @@ def web_search(query: str, providers=None, topk: int = 3) -> list[str]:
         fut_to_p = {}
         for p in providers:
             key = os.environ.get(_KEY_ENV.get(p, ""))
+            if p == "search_internal" and not key:
+                key = os.getenv(_KEY_ENV["search_plan_internal"])
             fn = _SEARCH_FUNCS.get(p)
             if not key or not fn:  # 所有源都需要 key（jina 现也已强制鉴权）
                 continue
             fut_to_p[ex.submit(_safe_search, fn, query, topk, key)] = p
         for fut in as_completed(fut_to_p):
             per_provider[fut_to_p[fut]] = fut.result()
-    # 交错轮询 + 去重：保证前几条来自不同源，多样性最好；避免某源霸榜
-    seen: set[str] = set()
-    merged: list[tuple[str, dict]] = []
-    ordered = [p for p in providers if p in per_provider]
-    max_len = max((len(per_provider[p]) for p in ordered), default=0)
-    limit = topk * 2
-    for i in range(max_len):
-        for p in ordered:
-            items = per_provider.get(p, [])
-            if i >= len(items):
-                continue
-            dk = _dedupe_key(items[i])
-            if dk in seen:
-                continue
-            seen.add(dk)
-            merged.append((p, items[i]))
-            if len(merged) >= limit:
-                break
-        if len(merged) >= limit:
-            break
-    # 格式化为字符串（带来源标注 [tavily]/[bing]，便于裁判判断出处权威性）
-    out = [_format_search_result(p, item) for p, item in merged]
-    _SEARCH_CACHE[ck] = (now, out)
+    out = _merge_results([(p, per_provider[p][:topk]) for p in providers if p in per_provider], formatter)
+    if cacheable:
+        _SEARCH_CACHE[ck] = (now, out)
     return out
 
 
-def fetch_page(url: str, max_chars: int = 2000) -> str:
+def _fetch_public_page(url: str) -> str:
+    dest = httpx.URL(url)
+    if dest.scheme not in {"http", "https"} or not dest.host or dest.userinfo or dest.port not in (None, 80, 443):
+        raise ValueError("只允许公开 HTTP(S) 网页")
+    port = dest.port or (443 if dest.scheme == "https" else 80)
+    addresses = socket.getaddrinfo(dest.host, port, type=socket.SOCK_STREAM)
+    resolved = [ipaddress.ip_address(row[4][0]) for row in addresses]
+    if not resolved or any(not address.is_global or address.is_multicast for address in resolved):
+        raise ValueError("只允许公开 HTTP(S) 网页")
+    # Connect to the IP we vetted; retain the hostname for TLS verification and the Host header.
+    request = httpx.Request(
+        "GET", dest.copy_with(host=str(resolved[0])),
+        headers={"Host": dest.netloc.decode("ascii"), "Accept-Encoding": "identity", "User-Agent": "Mozilla/5.0 (auto-eval-agent)"},
+        extensions={"sni_hostname": dest.raw_host.decode("ascii")},
+    )
+    with httpx.Client(timeout=8.0, trust_env=False, follow_redirects=False) as client:
+        response = client.send(request, stream=True)
+        try:
+            response.raise_for_status()
+            content = bytearray()
+            for chunk in response.iter_bytes(chunk_size=16384):
+                content.extend(chunk)
+                if len(content) >= 256 * 1024:
+                    break
+            return content.decode(response.encoding or "utf-8", errors="replace")
+        finally:
+            response.close()
+
+
+def fetch_page(url: str, max_chars: int = 2000, *, public_only: bool = False) -> str:
     try:
-        r = httpx.get(
-            url, timeout=15.0, follow_redirects=True,
-            headers={"User-Agent": "Mozilla/5.0 (auto-eval-agent)"},
-        )
-        r.raise_for_status()
-        text = r.text
+        if public_only:
+            text = _fetch_public_page(url)
+        else:
+            r = httpx.get(
+                url, timeout=15.0, follow_redirects=True,
+                headers={"User-Agent": "Mozilla/5.0 (auto-eval-agent)"},
+            )
+            r.raise_for_status()
+            text = r.text
         import re
         text = re.sub(r"<script.*?</script>", " ", text, flags=re.DOTALL | re.IGNORECASE)
         text = re.sub(r"<style.*?</style>", " ", text, flags=re.DOTALL | re.IGNORECASE)

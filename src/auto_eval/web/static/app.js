@@ -117,6 +117,7 @@ createApp({
     ];
     const modeLabels = {
       single: "垂域问答类",
+      fact_check: "事实性校验",
       compare: "两回答对比",
       online: "接模型在线评估",
       process: "过程盲评(含轨迹)",
@@ -134,7 +135,39 @@ createApp({
         : modeLabel(item?.mode);
     }
     const mode = ref("operation");
+    const hasSearchSettings = computed(() => ["single", "fact_check"].includes(mode.value));
+    const factRelevanceLabels = { relevant: "相关", partial: "部分相关", irrelevant: "不相关" };
+    const factTruthfulnessLabels = { ok: "核验通过", nok: "有事实错误", unclear: "无法确认", na: "不适用" };
+    const factFindingLabels = { supported: "有证据支持", contradicted: "有明确反证", unclear: "无法确认" };
+    const factReasonLabels = {
+      wrong_entity: "对象错误", wrong_time_or_version: "时间或版本错误", wrong_number: "数值错误",
+      fact_error: "其他事实错误", ambiguous_reference: "指代不明", source_conflict: "来源冲突",
+      missing_evidence: "证据缺失", not_checked: "未核完",
+    };
+    const factSearchStatusLabels = { empty: "未返回命中条目", timeout: "检索超时", error: "检索失败", invalid_query: "无效关键词" };
+    function factSearchCalls(row) {
+      if (Array.isArray(row.search_calls)) return row.search_calls;
+      const calls = [];
+      for (const trace of row.tool_trace || []) {
+        const search = /^search\[([\s\S]*)\]→(\d+)条$/.exec(trace);
+        if (search) {
+          const count = Number(search[2]);
+          calls.push({ query: search[1], status: count ? "ok" : "empty", legacyHitCount: count });
+        } else if (/^web_search\(/.test(trace)) {
+          calls.push({ query: "", status: trace.endsWith("=超时") ? "timeout" : "error" });
+        }
+      }
+      return calls;
+    }
     const searchProviders = ref([]);
+    const searchKindLabels = { tavily: "Tavily", search_internal: "内部检索", google: "内部 Google 代理" };
+    const searchParamTemplates = {
+      search_internal: { from: "", sregion: "cn", need_box_ids: [] },
+      google: {
+        country: "cn", lang: "zh", dev: "pc", engine: "google",
+        page: 20, tbm: "all", hasContent: "true", requestTime: 6, cacheTime: 1,
+      },
+    };
     const selectedSearchProviderId = ref("");
     const searchManagerOpen = ref(false);
     const searchProviderBusy = ref(false);
@@ -184,8 +217,8 @@ createApp({
     const models = ref([]);
     const selectedJudges = ref([]);
     const visibleJudges = computed(() => {
-      if (!["operation", "operation_multi_group"].includes(mode.value)) return judges.value;
-      const judge = terminalUserJudge();
+      if (!["operation", "operation_multi_group", "fact_check"].includes(mode.value)) return judges.value;
+      const judge = terminalUserJudge() || (mode.value === "fact_check" ? judges.value[0] : null);
       return judge ? [judge] : [];
     });
     const visualJudge = ref("");  // rich_content_quality 模式：挂卡识别裁判
@@ -286,6 +319,15 @@ createApp({
     const resultQueryImagePreviewIndex = ref(0);
     const resultQueryImagePreviewItemIndex = ref(null);
     const previewPage = ref(1);
+    const factInputFile = ref(null);
+    const factPastePanel = ref(null);
+    const factInputSource = ref("");
+    const factInputLoading = ref(false);
+    const factInputError = ref("");
+    const factInputRevision = ref(0);
+    const factParsedPaste = ref(null);
+    const factPreviewDialog = ref(null);
+    const factPreviewEntry = ref(null);
     const progressPage = ref(1);
     const resultJumpPage = ref("");
     const previewJumpPage = ref("");
@@ -329,6 +371,9 @@ createApp({
       && !historyComparisonLoading.value
     ));
     const loadingHistory = ref(false);
+    const historyLoadError = ref("");
+    const factHistoryScope = computed(() => workspacePage.value === "fact_check");
+    let historyListRequest = 0;
     const loadingHistoryTaskId = ref("");
     const historyTotal = ref(0);
     const historyPage = ref(1);
@@ -454,6 +499,7 @@ createApp({
       () =>
         ({
           single: "每行一题：query [||| @context: 背景] ||| answer [||| competitor] [||| reference]。上传 JSONL 时，支持「回复内容」补充回答，以及「开始时间节点」「位置信息」补充背景。",
+          fact_check: "每行一题：query [||| @context: 背景] ||| answer，也可上传 JSONL。只评相关性和真实性；背景可包含交互时间和地点。",
           compare: "每行一题：query [||| @context: 背景] ||| answerA ||| answerB [||| reference]",
           online: "每行一题：query [||| @context: 背景] [||| reference]   （后端现场调模型生成回答，再盲评）",
           process: "每行一题：query [||| @context: 背景] ||| answer ||| trace [||| reference]",
@@ -467,6 +513,7 @@ createApp({
       () =>
         ({
           single: "附近有什么餐厅？ ||| @context: 当前时间19:00，地点上海人民广场 ||| 推荐南京大牌档\n中国最长的河流？ ||| 长江",
+          fact_check: "一小时有多少分钟？ ||| 一小时有 60 分钟。\n写一句以雨为主题的诗。 ||| 雨在窗前轻轻写信。",
           compare: "附近有什么餐厅？ ||| @context: 当前时间19:00，地点上海人民广场 ||| 回答A ||| 回答B\n推荐一部科幻电影 ||| 星际穿越 ||| 流浪地球",
           online: "附近有什么餐厅？ ||| @context: 当前时间19:00，地点上海人民广场\n计算 17 × 24 等于多少？",
           process: "规划回家路线 ||| @context: 当前位于上海人民广场，目的地徐家汇 ||| 最终回答 ||| 推理轨迹\n某函数是否正确？ ||| 正确 ||| def f(n): return 1 if n<=1 else n*f(n-1)",
@@ -1138,6 +1185,11 @@ createApp({
       const contextCols = results.value.some((r) => r.context != null && r.context !== "")
         ? [{ key: "context", label: "背景" }]
         : [];
+      if (mode.value === "fact_check") return [
+        { key: "item_id", label: "题号（ID）" }, { key: "query", label: "题目" }, ...contextCols,
+        { key: "answer", label: "回答" }, { key: "relevance", label: "相关性" }, { key: "truthfulness", label: "真实性" },
+        { key: "rationale", label: "综合理由" }, { key: "latency_s", label: "耗时" },
+      ];
       const queryImageCols = results.value.some((r) => Number(r.query_image_count || 0) > 0)
         ? [{ key: "query_image_count", label: "用户图片" }]
         : [];
@@ -1271,7 +1323,7 @@ createApp({
     function columnWidth(c) {
       const compact = c.rubricDim
         || [
-          "correctness", "winner", "total", "used_search", "truncated", "arbitrated",
+          "correctness", "winner", "total", "used_search", "truncated", "arbitrated", "relevance", "truthfulness",
           "agree", "latency_s", "bidirectional_consistent", "is_low_level", "frame_count",
           "execution_routes",
           "card_presence", "card_count", "superlink_presence",
@@ -1324,6 +1376,13 @@ createApp({
 
     const filteredResults = computed(() => {
       const q = resultQuery.value.trim().toLowerCase();
+      if (mode.value === "fact_check") return results.value.filter((r) => {
+        if (correctnessFilter.value && r.truthfulness !== correctnessFilter.value) return false;
+        if (problemDimFilter.value && r.relevance !== problemDimFilter.value) return false;
+        return !q || [r.item_id, r.query, r.context, r.answer, r.rationale, r.error,
+          ...(r.facts || []).map((fact) => `${fact.fact} ${fact.reason} ${factReasonLabels[fact.reason_code] || ""}`),
+        ].join(" ").toLowerCase().includes(q);
+      });
       if (isMultiGroupMode.value) {
         return results.value.filter((result) => {
           const groupResults = result.group_results || [];
@@ -1570,7 +1629,7 @@ createApp({
     }
 
     function defaultJudgeSelection(targetMode) {
-      if (["single", "operation", "operation_multi_group", "rich_content"].includes(targetMode)) {
+      if (["single", "fact_check", "operation", "operation_multi_group", "rich_content"].includes(targetMode)) {
         const endUserJudge = terminalUserJudge();
         if (endUserJudge) return [endUserJudge.name];
       }
@@ -1633,6 +1692,7 @@ createApp({
 
     function switchMode(k) {
       if (k === mode.value) return;
+      resetFactInputState();
       resetEvaluationView();
       mode.value = k;
       selectedJudges.value = defaultJudgeSelection(k);
@@ -1665,11 +1725,11 @@ createApp({
     }
 
     function evaluationPageForMode(key) {
-      return key === "single" ? "single" : "evaluation";
+      return ["single", "fact_check"].includes(key) ? key : "evaluation";
     }
 
     function openEvaluationPage(key) {
-      if (key === "single" || mode.value === "single") switchMode(key);
+      if (evaluationPageForMode(key) !== "evaluation" || evaluationPageForMode(mode.value) !== "evaluation") switchMode(key);
       workspacePage.value = evaluationPageForMode(key);
     }
 
@@ -1683,15 +1743,97 @@ createApp({
     function onFile(e) {
       const f = e.target.files[0];
       if (!f) return;
+      const inputMode = mode.value;
       resetEvaluationView();
       datasetName.value = f.name || "";
       const r = new FileReader();
       r.onload = () => {
+        if (mode.value !== inputMode) return;
         fileText.value = r.result;
         text.value = r.result;
         isJsonl.value = true;
       };
       r.readAsText(f, "utf-8");
+    }
+
+    function resetFactInputState(source = "") {
+      factInputRevision.value += 1;
+      factInputSource.value = source;
+      factInputLoading.value = false;
+      factInputError.value = "";
+      factParsedPaste.value = null;
+    }
+
+    function replaceFactInput(source = "", filename = "", pasted = "") {
+      resetEvaluationView();
+      resetFactInputState(source);
+      datasetName.value = filename;
+      text.value = pasted;
+      items.value = [];
+      errors.value = [];
+      previewPage.value = 1;
+      previewJumpPage.value = "";
+    }
+
+    async function parseFactInput(readText, field) {
+      const revision = ++factInputRevision.value;
+      const isCurrent = () => mode.value === "fact_check" && factInputRevision.value === revision;
+      factInputLoading.value = true;
+      factInputError.value = "";
+      try {
+        const raw = await readText();
+        if (!isCurrent()) return false;
+        const r = await fetch("/api/parse", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mode: "fact_check", [field]: raw }),
+        });
+        const data = await r.json();
+        if (!isCurrent()) return false;
+        if (!r.ok) throw new Error(providerApiErrorText(data, `HTTP ${r.status}`));
+        items.value = data.items || [];
+        errors.value = data.errors || [];
+        previewPage.value = 1;
+        previewJumpPage.value = "";
+        if (factInputSource.value === "paste") factParsedPaste.value = raw;
+        if (!items.value.length) factInputError.value = "没有可评估的数据，请检查输入。";
+        return items.value.length > 0;
+      } catch (error) {
+        if (isCurrent()) factInputError.value = `解析失败：${error?.message || "未知错误"}`;
+        return false;
+      } finally {
+        if (isCurrent()) factInputLoading.value = false;
+      }
+    }
+
+    function importFactFile(event) {
+      const file = event.target.files?.[0];
+      event.target.value = "";
+      if (!file) return;
+      if (factPastePanel.value) factPastePanel.value.open = false;
+      replaceFactInput("file", file.name);
+      return parseFactInput(() => file.text(), /\.jsonl$/i.test(file.name) ? "jsonl" : "text");
+    }
+
+    function onFactPasteInput(event) {
+      if (factInputSource.value !== "paste" || taskId.value) {
+        replaceFactInput("paste", "", event.target.value);
+      } else {
+        resetFactInputState("paste");
+        items.value = [];
+        errors.value = [];
+      }
+    }
+
+    function parseFactPaste() {
+      const pasted = text.value;
+      return parseFactInput(() => pasted, "text");
+    }
+
+    async function openFactPreview(entry) {
+      factPreviewEntry.value = entry;
+      await nextTick();
+      factPreviewDialog.value?.showModal();
     }
 
     // —— 任务类（录屏）评测：逐题卡片（query + 可选用户图片/context + 视频 + 可选 agent 自述）——
@@ -2098,6 +2240,12 @@ createApp({
               || importedDatasetSelections.value[String(index)] !== false
             ),
         );
+      if (mode.value === "fact_check") {
+        if (factInputLoading.value) return false;
+        if (factInputSource.value === "file") return items.value.length > 0;
+        return factInputSource.value === "paste" && !!text.value.trim()
+          && (factParsedPaste.value !== text.value || items.value.length > 0);
+      }
       return !!text.value;
     });
 
@@ -2196,6 +2344,9 @@ createApp({
           return item;
         });
         errors.value = [];
+      } else if (mode.value === "fact_check") {
+        if (!canSubmit.value) return;
+        if (factInputSource.value === "paste" && factParsedPaste.value !== text.value && !(await parseFactPaste())) return;
       } else {
         // 自动解析最新输入（用户可跳过手动"解析预览"）
         await doParse();
@@ -2272,7 +2423,7 @@ createApp({
               model: selectedProviderModel.value,
             },
           } : {}),
-          ...(mode.value === "single" && selectedSearchProviderId.value ? {
+          ...(hasSearchSettings.value && selectedSearchProviderId.value ? {
             search_provider_id: selectedSearchProviderId.value,
           } : {}),
           concurrency: concurrency.value,
@@ -2551,6 +2702,7 @@ createApp({
       return r.na_dimensions && r.na_dimensions.includes(dim);
     }
     function cellTitle(r, c) {
+      if (c.key === "relevance" || c.key === "truthfulness") return r[c.key + "_reason"] || "";
       // 维度列 hover 显示该维度的打分理由（rubric_reasons）；N/A 维度显示"不适用"
       if (c.rubricDim && isNA(r, c.rubricDim)) {
         return "[不适用] " + (r.rubric_reasons && r.rubric_reasons[c.rubricDim]
@@ -2581,6 +2733,8 @@ createApp({
       if (c.key === "evaluation_status") return ({ not_evaluated: "待评估", done: "已评估", error: "失败" })[r[c.key]] || "—";
       if (c.key === "preparation_status") return r.error ? "失败" : r[c.key] === "ready" ? "已完成" : "—";
       const v = r[c.key];
+      if (c.key === "relevance") return factRelevanceLabels[v] || "—";
+      if (c.key === "truthfulness") return factTruthfulnessLabels[v] || "—";
       if (c.rubricDim) {
         if (isNA(r, c.rubricDim)) return "N/A";
         return r.rubric && r.rubric[c.rubricDim] != null ? r.rubric[c.rubricDim] : "";
@@ -2931,20 +3085,27 @@ createApp({
     }
 
     async function loadHistory() {
+      const request = ++historyListRequest;
       loadingHistory.value = true;
+      historyLoadError.value = "";
       try {
         const params = new URLSearchParams({
           page: String(historyPage.value),
           page_size: String(historyPageSize.value),
         });
+        if (factHistoryScope.value) params.set("mode", "fact_check");
         const r = await fetch(`/api/history?${params}`);
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         const d = await r.json();
+        if (request !== historyListRequest) return;
         historyItems.value = d.items || [];
         historyTotal.value = Number.isFinite(Number(d.total))
           ? Number(d.total)
           : historyItems.value.length;
-        historyPage.value = Math.min(historyPage.value, historyPageCount.value);
+        if (historyPage.value > historyPageCount.value) {
+          historyPage.value = historyPageCount.value;
+          return loadHistory();
+        }
         historyJumpPage.value = "";
         historyNoteDrafts.value = Object.fromEntries(
           historyItems.value.map((item) => [item.task_id, item.note || ""]),
@@ -2957,11 +3118,21 @@ createApp({
           if (refreshed) appendTargetMeta.value = { ...refreshed };
         }
       } catch (error) {
+        if (request !== historyListRequest) return;
+        historyLoadError.value = "历史记录加载失败，请点击刷新重试。";
         console.error("历史记录加载失败", error);
       } finally {
-        loadingHistory.value = false;
+        if (request === historyListRequest) loadingHistory.value = false;
       }
     }
+
+    watch(factHistoryScope, () => {
+      historyItems.value = [];
+      historyTotal.value = 0;
+      historyPage.value = 1;
+      historyJumpPage.value = "";
+      loadHistory();
+    }, { flush: "sync" });
 
     function editHistoryNote(item) {
       historyNoteDrafts.value[item.task_id] = item.note || "";
@@ -3685,6 +3856,19 @@ createApp({
         if (scrollToResults) workspacePage.value = evaluationPageForMode(mode.value);
         datasetName.value = d.dataset_name || "";
         items.value = d.items || [];
+        if (mode.value === "fact_check") {
+          previewPage.value = 1;
+          previewJumpPage.value = "";
+          errors.value = [];
+          if (scrollToResults) {
+            // A restored preview must not be submitted using text from another batch.
+            resetFactInputState();
+            if (factPastePanel.value) factPastePanel.value.open = false;
+            text.value = "";
+            fileText.value = "";
+            isJsonl.value = false;
+          }
+        }
         results.value = d.results || [];
         itemProgress.value = d.item_progress || {};
         progressEvents.value = normalizeProgressEvents(d.progress_events);
@@ -3727,7 +3911,7 @@ createApp({
         barChartRefs.value = [];
         const options = d.options || {};
         loadedTaskOptions.value = options;
-        if (mode.value === "single") selectedSearchProviderId.value = options.search_provider_id || "";
+        if (hasSearchSettings.value) selectedSearchProviderId.value = options.search_provider_id || "";
         forkKeyframeVersion.value = options.keyframe_version || "";
         forkStandardVersion.value = options.standard_version || "";
         executionMode.value = options.execution_mode || "full";
@@ -4000,7 +4184,7 @@ createApp({
             item_indices: indices,
             judge_backend: rerunBackend,
             request_rate_limit: requestRateLimit,
-            ...(mode.value === "single" ? { search_provider_id: selectedSearchProviderId.value } : {}),
+            ...(hasSearchSettings.value ? { search_provider_id: selectedSearchProviderId.value } : {}),
           }),
         });
       } catch (error) {
@@ -4044,7 +4228,10 @@ createApp({
     }
 
     function emptySearchProviderForm() {
-      return { id: "", name: "", kind: "tavily", api_key: "", priority: 100, enabled: true };
+      return {
+        id: "", name: "", kind: "tavily", base_url: "", endpoint_id: "", auth_id: "", paramsText: "", query: "",
+        api_key: "", topk: 3, max_concurrency: 8, enabled: true,
+      };
     }
 
     async function searchProviderRequest(path = "", method = "GET", payload) {
@@ -4075,7 +4262,8 @@ createApp({
     }
 
     async function refreshSearchProviders() {
-      searchProviders.value = (await searchProviderRequest()).items || [];
+      const data = await searchProviderRequest();
+      searchProviders.value = data.items || [];
     }
 
     function editSearchProvider(provider) {
@@ -4084,18 +4272,56 @@ createApp({
         id: provider.id,
         name: provider.name,
         kind: provider.kind,
-        priority: provider.priority,
+        base_url: provider.base_url || "",
+        endpoint_id: provider.endpoint_id || "",
+        auth_id: provider.auth_id || "",
+        paramsText: JSON.stringify(provider.params || {}, null, 2),
+        topk: provider.topk ?? 3,
+        max_concurrency: provider.max_concurrency ?? 8,
         enabled: provider.enabled,
       } : emptySearchProviderForm();
     }
 
+    function resetSearchProviderParams() {
+      searchProviderForm.value.paramsText = JSON.stringify(searchParamTemplates[searchProviderForm.value.kind] || {}, null, 2);
+    }
+
+    function changeSearchProviderKind() {
+      searchProviderForm.value.base_url = "";
+      searchProviderForm.value.endpoint_id = "";
+      searchProviderForm.value.auth_id = "";
+      searchProviderForm.value.api_key = "";
+      resetSearchProviderParams();
+    }
+
+    function searchProviderPayload() {
+      const { id, paramsText, query, ...payload } = searchProviderForm.value;
+      try {
+        payload.params = payload.kind === "tavily" ? {} : JSON.parse(paramsText.trim() || "{}");
+        if (!payload.params || Array.isArray(payload.params) || typeof payload.params !== "object") {
+          throw new Error();
+        }
+      } catch {
+        throw new Error("请求体模板必须是有效的 JSON 对象。");
+      }
+      return { id, query, payload };
+    }
+
     async function saveSearchProvider() {
-      const { id, ...payload } = searchProviderForm.value;
       await runSearchProviderAction(async () => {
+        const { id, payload } = searchProviderPayload();
         await searchProviderRequest(id ? "/" + encodeURIComponent(id) : "", id ? "PUT" : "POST", payload);
         editSearchProvider();
         await refreshSearchProviders();
         searchProviderMessage.value = "已保存，下次启动评估时生效。";
+      });
+    }
+
+    function moveSearchProvider(provider, direction) {
+      return runSearchProviderAction(async () => {
+        const data = await searchProviderRequest("/" + encodeURIComponent(provider.id) + "/move", "POST", { direction });
+        searchProviders.value = data.items;
+        searchProviderMessage.value = "已保存检索顺序，下次启动评估时生效。";
       });
     }
 
@@ -4112,8 +4338,8 @@ createApp({
 
     async function runSearchProviderTest(path, payload) {
       await runSearchProviderAction(async () => {
-        searchProviderMessage.value = "正在测试 Tavily 连通性…";
-        const data = await searchProviderRequest(path, "POST", payload);
+        searchProviderMessage.value = "正在测试检索连通性…";
+        const data = await searchProviderRequest(path, "POST", typeof payload === "function" ? payload() : payload);
         const result = data.count ? data.count + " 条结果" : "未返回搜索结果";
         searchProviderMessage.value = "连接成功：" + result + " · " + data.elapsed_ms + " ms";
       });
@@ -4124,12 +4350,15 @@ createApp({
     }
 
     function testSearchProviderDraft() {
-      const { id, api_key } = searchProviderForm.value;
-      return runSearchProviderTest("/test", { provider_id: id, api_key });
+      return runSearchProviderTest("/test", () => {
+        const { id, query, payload } = searchProviderPayload();
+        const { kind, base_url, endpoint_id, auth_id, params, api_key } = payload;
+        return { provider_id: id, kind, base_url, endpoint_id, auth_id, params, api_key, query };
+      });
     }
 
     watch(mode, current => {
-      if (current === "single") runSearchProviderAction(refreshSearchProviders);
+      if (["single", "fact_check"].includes(current)) runSearchProviderAction(refreshSearchProviders);
       else {
         searchManagerOpen.value = false;
         editSearchProvider();
@@ -4545,7 +4774,7 @@ createApp({
 
     return {
       workspacePage, operationPages, openEvaluationPage, openOperationPage,
-      mode, modeLabel, historyModeLabel, isVideoMode, isMultiGroupMode, text, items, errors, judges, visibleJudges, models, selectedJudges, visualJudge, selectedModel, datasetName,
+      mode, modeLabel, historyModeLabel, isVideoMode, isMultiGroupMode, hasSearchSettings, factRelevanceLabels, factTruthfulnessLabels, factFindingLabels, factReasonLabels, factSearchCalls, factSearchStatusLabels, text, items, errors, judges, visibleJudges, models, selectedJudges, visualJudge, selectedModel, datasetName,
       llmProviders, selectedProviderId, selectedProviderModel, selectedProvider,
       defaultProviderBackend, providerDefaultBusy, selectedProviderIsDefault,
       defaultJudgeBaseUrl, defaultJudgeModel,
@@ -4554,7 +4783,10 @@ createApp({
       editProvider, saveProvider, deleteProvider, testProvider,
       saveProviderDefault, clearProviderDefault,
       searchProviders, enabledSearchProviders, selectedSearchProviderId, searchManagerOpen,
+      searchKindLabels,
       searchProviderBusy, searchProviderMessage, searchProviderError, searchProviderForm,
+      changeSearchProviderKind, resetSearchProviderParams,
+      moveSearchProvider,
       editSearchProvider, saveSearchProvider, deleteSearchProvider, testSearchProvider, testSearchProviderDraft,
       concurrency, rateLimitRequests, rateLimitWindowSeconds, evalTimeout,
       executionMode, versionBusy, versionName, versionScope, versionPanelOpen, versionMode,
@@ -4578,7 +4810,7 @@ createApp({
       hasRerunProgress, visibleProgressRows, selectedRerunIndices,
       selectedRerunCount, unfinishedRerunRows, allPagedResultsSelected,
       itemProgress, progressEvents, progressRows, pagedProgressRows, progressStages,
-      historyItems, pagedHistoryItems, historyNoteDrafts, historyNoteEditing, loadingHistory, loadingHistoryTaskId, historyTotal, pageSize,
+      historyItems, pagedHistoryItems, historyNoteDrafts, historyNoteEditing, loadingHistory, loadingHistoryTaskId, historyTotal, pageSize, historyLoadError, factHistoryScope,
       comparisonSelectedItems, comparisonSelectedList, comparisonSelectedCount,
       comparisonBaselineTaskId, comparisonSources, comparisonControlSourceId,
       comparisonImporting, comparisonImportError, comparisonCanGenerate,
@@ -4597,7 +4829,9 @@ createApp({
       importedDatasetPreviewRows, pagedImportedDatasetPreviewRows,
       selectedImportedDatasetCount, allImportedDatasetSelected,
       importedPreviewPage, importedPreviewPageSize, importedPreviewPageCount,
-      previewPage, previewPageCount, previewJumpPage,
+      previewPage, previewPageCount, previewJumpPage, factInputFile, factPastePanel, factInputSource, factInputLoading, factInputError,
+      factInputRevision, replaceFactInput, importFactFile, onFactPasteInput, parseFactPaste,
+      factPreviewDialog, factPreviewEntry, openFactPreview,
       progressPage, progressPageCount, progressJumpPage,
       resultJumpPage,
       pieChart, barChartRefs, resultBrowser, setBarRef, renderCharts,

@@ -673,3 +673,25 @@ def test_history_api_returns_server_paginated_total(monkeypatch):
     assert payload["page"] == 2
     assert payload["page_size"] == 10
     assert payload["items"][0]["task_id"] == "page-task"
+
+
+def test_history_mode_filter_paginates_matching_batches_and_includes_legacy_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(history, "HISTORY_DIR", tmp_path)
+    monkeypatch.setattr(server, "get_live_task", lambda _: None)
+    entries = (
+        ("20261211_100003_operation_aaaaaaaaaaaa", "op", "operation", 3),
+        ("20261211_100002_fact_check_bbbbbbbbbbbb", "fact", "fact_check", 2),
+        ("legacy-fact", "legacy-fact", "fact_check", 1),
+        ("legacy-qa", "legacy-qa", "single", 0),
+    )
+    for stem, task_id, mode, created_at in entries:
+        (tmp_path / f"{stem}.json").write_text(json.dumps({
+            "task_id": task_id, "mode": mode, "created_at": created_at, "status": "done",
+        }), encoding="utf-8")
+
+    first = server.api_history(page=1, page_size=1, mode="fact_check")
+    second = server.api_history(page=2, page_size=1, mode="fact_check")
+    assert first["total"] == second["total"] == 2
+    assert [row["task_id"] for page in (first, second) for row in page["items"]] == ["fact", "legacy-fact"]
+    assert server.api_history(page=1, page_size=1)["total"] == 4
+    assert [row["task_id"] for row in server.api_history(mode="fact_check")["items"]] == ["fact", "legacy-fact"]

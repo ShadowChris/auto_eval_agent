@@ -521,7 +521,7 @@ class RubricJudge:
         latency = int((time.perf_counter() - t0) * 1000)
 
         analysis = parse_analysis(reply.content)
-        data = parse_json_loose(reply.content)
+        data = parse_json_loose(reply.content, operation=eval_mode == "operation")
         if eval_mode == "operation":
             # Missing decisions cannot be invented by a text-only JSON repairer.
             # Web may retry once using the same policy, inputs and visual evidence.

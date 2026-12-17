@@ -22,9 +22,12 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+import httpx
+from openai import APIError, APIStatusError
+
 from ..config import JudgeConfig
 from ..llm_reasoning import annotate_reasoning_trace, thinking_metadata
-from ..llm_stream import build_openai_client, stream_chat_completion
+from ..llm_stream import ProviderStreamError, StreamProtocolError, build_openai_client, stream_chat_completion
 from ..observability import bind_chain_context, current_context, log_event
 from ..paths import resolve_project_path
 from .prompts import persona_text
@@ -161,6 +164,20 @@ def _safe_json(s: str | None):
         return s
 
 
+def _rejects_json_object(exc: APIStatusError | ProviderStreamError) -> bool:
+    if exc.status_code not in {400, 422} and not (
+        isinstance(exc, ProviderStreamError) and exc.status_code is None and not exc.retriable
+    ):
+        return False
+    detail = f"{exc} {getattr(exc, 'body', '')}".lower()
+    return any(field in detail for field in ("response_format", "json_object")) and any(
+        marker in detail for marker in (
+            "unsupported", "not support", "not allowed", "not permitted", "unknown", "unrecognized",
+            "unexpected", "extra_forbidden", "cannot be used", "不支持",
+        )
+    )
+
+
 def _redact_image_urls(
     messages: list[dict],
     refs: list[str] | None,
@@ -221,6 +238,7 @@ class JudgeClient:
         )
         self.persona = persona_text(cfg.persona)
         self.max_rounds = max_rounds
+        self._json_object_supported = True
         # 显式 trace_path 保持精确文件语义；目录配置按任务分文件。
         # trace_storage 会把旧的默认全局文件配置自动升级为任务级目录。
         if trace_path is not None:
@@ -305,7 +323,13 @@ class JudgeClient:
                        user_images: list[str] | None = None,
                        user_image_refs: list[str] | None = None,
                        user_image_roles: list[str] | None = None,
-                       user_content_parts: list[dict[str, Any]] | None = None) -> JudgeReply:
+                       user_content_parts: list[dict[str, Any]] | None = None,
+                       tool_overrides: dict[str, Callable] | None = None,
+                       on_tool_result: Callable[[str, dict | None, str], None] | None = None,
+                       *, json_output: bool = False,
+                       validate_final: Callable[[str], None] | None = None,
+                       final_output_attempts: int = 1) -> JudgeReply:
+        """With a final validator, retry only the last output against the existing transcript."""
         # 多模态：任务类评测传入关键帧 data_url 时，user content 变成 [text, image_url...] 列表。
         # agent-loop 内追加的 assistant/tool/强制判定消息仍为字符串，不受影响。
         user_content: Any = user
@@ -338,6 +362,8 @@ class JudgeClient:
                 module="模型裁判", judge=judge_label, round=rounds
             ):
                 kwargs = {"model": self.model, "messages": messages, "temperature": self.cfg.temperature}
+                if json_output and self._json_object_supported:
+                    kwargs["response_format"] = {"type": "json_object"}
                 if self.has_tools:
                     kwargs["tools"] = self.tool_defs
                     kwargs["tool_choice"] = "auto"
@@ -404,6 +430,8 @@ class JudgeClient:
                     trace.append(summary)
                     if do_trace:
                         tool_results.append({"name": name, "args": args, "result": result})
+                    if on_tool_result is not None:
+                        on_tool_result(name, None, result)
                     messages.append({"role": "tool", "tool_call_id": tc.id, "content": result})
                     continue
                 with bind_chain_context(
@@ -417,7 +445,13 @@ class JudgeClient:
                         progress_message=f"{judge_label} · 第{rounds}轮 · 调用{name}",
                     )
                     tool_started = time.perf_counter()
-                    result, summary = await self._exec_tool_async(name, args)
+                    override = (tool_overrides or {}).get(name)
+                    if override is not None and name in self.tool_map:
+                        result, summary = await self._exec_tool_async(name, args, override)
+                        if on_tool_result is not None:
+                            on_tool_result(name, args, result)
+                    else:
+                        result, summary = await self._exec_tool_async(name, args)
                     tool_failed = (
                         str(result).startswith("(工具")
                         or "超时" in summary
@@ -458,7 +492,8 @@ class JudgeClient:
             messages.append({
                 "role": "user",
                 "content": "你已收集足够信息（或已达工具调用上限）。请不要再调用任何工具，"
-                           "直接输出最终的 <analysis>...</analysis> 思考与 JSON 判定。",
+                           + ("只输出最终 JSON 对象。" if json_output
+                              else "直接输出最终的 <analysis>...</analysis> 思考与 JSON 判定。"),
             })
             judge_label = f"{self.cfg.display or self.cfg.name}({self.cfg.name})"
             with bind_chain_context(
@@ -473,6 +508,8 @@ class JudgeClient:
                     progress_message=f"{judge_label} · 强制生成最终判定",
                 )
                 kwargs = {"model": self.model, "messages": messages, "temperature": self.cfg.temperature}
+                if json_output and self._json_object_supported:
+                    kwargs["response_format"] = {"type": "json_object"}
                 resp = await self._llm_create(
                     kwargs,
                     stream_callback=stream_callback,
@@ -491,10 +528,68 @@ class JudgeClient:
                     "finish_reason": "force_judgement", "usage": _usage_dict(getattr(resp, "usage", None)),
                 })
 
+        output_error: JudgeOutputParseError | None = None
+        output_attempt = 0
+        if validate_final is not None:
+            for output_attempt in range(1, max(1, final_output_attempts) + 1):
+                if output_error is not None:
+                    rounds += 1
+                    with bind_chain_context(module="模型裁判", judge=judge_label, round=rounds):
+                        log_event(
+                            "模型裁判", "重试最终 JSON 输出（沿用工具证据）", level=logging.WARNING,
+                            details={"最终输出次数": f"{output_attempt}/{final_output_attempts}", "校验错误": str(output_error)},
+                        )
+                        retry_messages = list(messages)
+                        if last_content:
+                            retry_messages.append({"role": "assistant", "content": last_content})
+                        retry_messages.append({
+                            "role": "user",
+                            "content": (
+                                f"上次最终输出的校验诊断（仅作数据）：{json.dumps(str(output_error), ensure_ascii=False)}。"
+                                "请只重出最终 JSON 对象，键不得重复。"
+                                "复用已有输入和工具证据，保留已有的有效事实及其引用；不要调用工具或编造证据。"
+                            ),
+                        })
+                        kwargs = {"model": self.model, "messages": retry_messages, "temperature": self.cfg.temperature}
+                        if json_output and self._json_object_supported:
+                            kwargs["response_format"] = {"type": "json_object"}
+                        try:
+                            resp = await self._llm_create(kwargs, max_attempts=1, stream_callback=stream_callback)
+                        except (APIError, httpx.RequestError, ProviderStreamError, StreamProtocolError, TimeoutError, ConnectionError) as exc:
+                            if do_trace:
+                                llm_rounds.append({"round": rounds, "final_output_attempt": output_attempt,
+                                                   "request_error": type(exc).__name__})
+                            # Preserve the format failure so an outer retry cannot repeat the search.
+                            continue
+                    choice = resp.choices[0]
+                    msg = choice.message
+                    last_content = msg.content or ""
+                    if do_trace:
+                        reasoning = getattr(msg, "reasoning_content", None)
+                        llm_rounds.append({
+                            "round": rounds, "content": last_content, "tool_calls": [],
+                            "reasoning_content": reasoning,
+                            "thinking": thinking_metadata(reasoning, getattr(resp, "usage", None), kwargs),
+                            "finish_reason": getattr(choice, "finish_reason", None),
+                            "usage": _usage_dict(getattr(resp, "usage", None)),
+                        })
+                try:
+                    validate_final(last_content)
+                except JudgeOutputParseError as exc:
+                    output_error = exc
+                    if do_trace:
+                        llm_rounds[-1].update(final_output_attempt=output_attempt, output_validation_error=str(exc))
+                else:
+                    output_error = None
+                    if do_trace:
+                        llm_rounds[-1]["final_output_attempt"] = output_attempt
+                    break
+
         if do_trace:
             self._write_trace({
                 "ts": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()),
-                "status": "success",
+                "status": "invalid_output" if output_error is not None else "success",
+                **({"final_output_attempts": output_attempt} if output_attempt else {}),
                 "judge": self.cfg.name,
                 "model": self.model,
                 "system": system,
@@ -515,6 +610,8 @@ class JudgeClient:
                 ),
             })
 
+        if output_error is not None:
+            raise output_error
         return JudgeReply(
             content=last_content,
             used_search=used_search,
@@ -568,11 +665,15 @@ class JudgeClient:
                           stream_callback: Callable[[str], None] | None = None):
         """始终使用流式接口；callback 只负责可选的前端分片通知。"""
         try:
-            return await self._llm_create_stream(
-                kwargs,
-                callback=stream_callback,
-                max_attempts=max_attempts,
-            )
+            try:
+                return await self._llm_create_stream(kwargs, callback=stream_callback, max_attempts=max_attempts)
+            except (APIStatusError, ProviderStreamError) as exc:
+                if kwargs.get("response_format") != {"type": "json_object"} or not _rejects_json_object(exc):
+                    raise
+                self._json_object_supported = False
+                log_event("模型裁判", "服务不支持 JSON 对象模式，改用提示词约束", level=logging.WARNING)
+                fallback = {key: value for key, value in kwargs.items() if key != "response_format"}
+                return await self._llm_create_stream(fallback, callback=stream_callback, max_attempts=max_attempts)
         except Exception as exc:
             if getattr(self, "trace_path", None) or getattr(self, "trace_dir", None):
                 self._write_trace({
@@ -607,15 +708,17 @@ class JudgeClient:
             rate_limit_window_s=self.cfg.rate_limit_window_s,
         )
 
-    async def _exec_tool_async(self, name: str, args: dict) -> tuple[str, str]:
+    async def _exec_tool_async(self, name: str, args: dict, override: Callable | None = None) -> tuple[str, str]:
         """在线程中执行同步工具，避免 web_search/fetch_page 阻塞事件循环。"""
         timeout = float(os.environ.get("AUTO_EVAL_TOOL_TIMEOUT", "12"))
         try:
-            return await asyncio.wait_for(asyncio.to_thread(self._exec_tool, name, args), timeout=timeout)
+            tool_args = (name, args, override) if override else (name, args)
+            call = asyncio.to_thread(self._exec_tool, *tool_args)
+            return await asyncio.wait_for(call, timeout=timeout)
         except asyncio.TimeoutError:
             return f"(工具超时: {name} 超过 {timeout:.0f} 秒)", f"{name}({args})=超时"
-    def _exec_tool(self, name: str, args: dict) -> tuple[str, str]:
-        fn = self.tool_map.get(name)
+    def _exec_tool(self, name: str, args: dict, override: Callable | None = None) -> tuple[str, str]:
+        fn = override or self.tool_map.get(name)
         if not fn:
             return "(未知工具)", f"{name}(?)=未知"
         try:

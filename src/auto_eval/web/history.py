@@ -25,6 +25,7 @@ from ..analysis.operation_statistics import (
     summarize_operation_results,
 )
 from ..llm_reasoning import annotate_reasoning_trace, thinking_summary
+from ..judges.fact_check.schema import RELEVANCE_LABELS, TRUTHFULNESS_LABELS
 from ..judges.operation_fields import (
     LEGACY_REVIEW_CATEGORIES,
     clean_operation_card_name,
@@ -342,13 +343,15 @@ def operation_history_versions(mode: str | None, options: dict, results: list[di
     }
 
 
-def list_snapshots(limit: int = 50) -> list[dict]:
+def list_snapshots(limit: int = 50, *, mode: str | None = None) -> list[dict]:
     HISTORY_DIR.mkdir(parents=True, exist_ok=True)
     rows: list[dict] = []
     for path in HISTORY_DIR.glob("*.json"):
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except Exception:
+            continue
+        if mode is not None and data.get("mode") != mode:
             continue
         status = data.get("status")
         error = data.get("error")
@@ -401,7 +404,7 @@ def list_snapshots(limit: int = 50) -> list[dict]:
     return rows[:limit] if limit > 0 else rows
 
 
-def list_snapshots_page(page: int = 1, page_size: int = 10) -> tuple[list[dict], int]:
+def list_snapshots_page(page: int = 1, page_size: int = 10, *, mode: str | None = None) -> tuple[list[dict], int]:
     """按会话文件名分页读取历史，避免每次刷新解析全部大快照。
 
     新历史文件名以 ``YYYYMMDD_HHMMSS`` 开头，可直接按名称
@@ -411,6 +414,24 @@ def list_snapshots_page(page: int = 1, page_size: int = 10) -> tuple[list[dict],
     safe_page = max(1, int(page or 1))
     safe_size = max(1, min(int(page_size or 10), 100))
     paths = list(HISTORY_DIR.glob("*.json"))
+    legacy_snapshots: dict[Path, dict] = {}
+    if mode is not None:
+        matching = []
+        for path in paths:
+            # Normal batch names carry the mode. Only legacy names need JSON inspection.
+            named = re.fullmatch(r"\d{8}_\d{6}_([a-z_]+)_[0-9a-f]{12}", path.stem)
+            if named:
+                if named[1] == mode:
+                    matching.append(path)
+                continue
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(data, dict) and data.get("mode") == mode:
+                matching.append(path)
+                legacy_snapshots[path] = data
+        paths = matching
 
     def sort_key(path: Path) -> tuple[int, str, float]:
         dated = bool(re.match(r"^\d{8}_\d{6}_", path.name))
@@ -427,7 +448,7 @@ def list_snapshots_page(page: int = 1, page_size: int = 10) -> tuple[list[dict],
     rows: list[dict] = []
     for path in selected_paths:
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = legacy_snapshots.get(path) or json.loads(path.read_text(encoding="utf-8"))
         except Exception:
             continue
         status = data.get("status")
@@ -527,6 +548,8 @@ def snapshot_payload(data: dict, *, compact: bool = False) -> dict:
             "dataset_status", "dataset_revision", "dataset_source_batch_id",
             "evaluation_segment_no", "evaluation_source_dataset",
         }
+        if data.get("mode") == "fact_check":
+            item_fields.add("answer")
         items = [
             {key: value for key, value in item.items() if key in item_fields or (
                 key == "video_path" and str(value).lower().startswith(("http://", "https://"))
@@ -691,6 +714,8 @@ def _jsonl_evaluation(
     result: dict | None,
     progress: dict,
     task_status: str,
+    *,
+    fact_check: bool = False,
 ) -> dict:
     if result is not None:
         status = "failed" if result.get("error") else "completed"
@@ -712,7 +737,7 @@ def _jsonl_evaluation(
         "status": status,
         "error": error or None,
     }
-    for key, default in _JSONL_EVALUATION_DEFAULTS:
+    for key, default in (() if fact_check else _JSONL_EVALUATION_DEFAULTS):
         value = (result or {}).get(key, default)
         # 防止可变默认值被调用方意外共享修改。
         evaluation[key] = dict(value) if isinstance(value, dict) else (
@@ -807,6 +832,7 @@ def jsonl_export_rows(snapshot: dict) -> list[dict]:
                 result,
                 progress,
                 str(snapshot.get("status") or ""),
+                fact_check=snapshot.get("mode") == "fact_check",
             ),
             "eval_run": {
                 **eval_run,
@@ -1025,6 +1051,27 @@ def export_rows(snapshot: dict, cfg: Any | None = None) -> dict[str, list[dict]]
     overview = by_skill.get("overview") or []
     sections = by_skill.get("sections") or []
     mode = snapshot.get("mode")
+    if mode == "fact_check":
+        items = snapshot.get("items") or []
+        result_rows = []
+        for row in aligned_results:
+            index = row.get("index")
+            item = items[index] if isinstance(index, int) and 0 <= index < len(items) else {}
+            result_rows.append({
+                "ID": row.get("item_id"), "Query": row.get("query"), "背景": item.get("context") or row.get("context"),
+                "回答": item.get("answer") or row.get("answer"), "评估状态": row.get("评估状态"),
+                "相关性": RELEVANCE_LABELS.get(row.get("relevance")), "相关性理由": row.get("relevance_reason"),
+                "真实性": TRUTHFULNESS_LABELS.get(row.get("truthfulness")), "真实性理由": row.get("truthfulness_reason"),
+                "综合理由": row.get("rationale"),
+                "待核验事实": json.dumps(row.get("facts") or [], ensure_ascii=False),
+                "引用证据": json.dumps(row.get("evidence") or [], ensure_ascii=False),
+                "失败原因": row.get("error"),
+            })
+        return {
+            "运行信息": [_run_info(snapshot)],
+            "逐题结果": result_rows,
+            "汇总指标": [_flatten_dict(summary)] if summary else [],
+        }
     multi_operation = (
         mode == "operation"
         and (snapshot.get("options") or {}).get("operation_layout") == "multi_group"

@@ -16,7 +16,15 @@ from auto_eval.web.tasks import Task
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('content', ['只有证据摘要', '{}', '{"rubric":{}}',
-    '{"correctness":"maybe"}', '[1,2]'])
+    '{"correctness":"maybe"}', '[1,2]',
+    '<analysis>示例 {"correctness":"ok"}</analysis>',
+    '<analysis>未结束 {"correctness":"ok"}',
+    '<analysis>{"correctness":"nok"}</analysis>{"rubric":{}}',
+    '{"correctness":"ok","rationale":"未写完',
+    '{"correctness":"ok","cards":[',
+    '{"correctness":"ok","total":',
+    '{"correctness":"ok","rubric":{},',
+    '{"correctness":"ok"} {"correctness":"nok"}'])
 async def test_operation_missing_verdict_does_not_use_blind_json_repair(content):
     cfg = load_config(Path('config'))
 
@@ -38,6 +46,34 @@ async def test_operation_missing_verdict_does_not_use_blind_json_repair(content)
         await judge.score(item, 'model', '已打开', eval_mode='operation')
     assert caught.value.raw_output == content
     assert caught.value.repair_output == ''
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tail", [
+    '{"correctness":"ok","task_type":"simple","rationale":"完成"}',
+    '{"correctness":"ok","task_type":"simple","rationale":"完成"',
+    '{"correctness":"ok","task_type":"simple","rationale":"完成","cards":[]',
+    '{"correctness":"ok","task_type":"simple","rationale":"完成","rubric":{"操作完成度":5}',
+])
+async def test_operation_card_fragment_does_not_hide_final_verdict(tail):
+    config = load_config(Path("config"))
+    analysis = '显示 Custom_CardPlaceHolder，引用 {"cardId":"lbs_map_card_…'
+
+    class Client:
+        cfg = JudgeConfig(name="fake", persona="end_user")
+        model = "fake-model"
+        persona = "终端用户"
+
+        async def complete(self, *args, **kwargs):
+            return JudgeReply(content=f"<analysis>{analysis}</analysis>\n{tail}")
+
+    judge = RubricJudge(Client(), config.domain_skills["operation"].rubrics,
+                        skill_router=SkillRouter(config.domain_skills))
+    item = EvalItem(id="case", question="打开设置", category="operation")
+    score = await judge.score(item, "model", "已打开", eval_mode="operation")
+    assert score.analysis == analysis
+    assert score.correctness == "ok"
+    assert score.rationale == "完成"
 
 
 @pytest.mark.asyncio

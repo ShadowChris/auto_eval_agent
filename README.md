@@ -74,13 +74,41 @@ python -m uvicorn auto_eval.web.server:app --host 0.0.0.0 --port 8502
 每个 Provider 可配置请求次数和时间窗口，评估或重跑时也可覆盖；默认每 1 秒最多 9 次，
 同一服务进程内按 Provider/API 作用域平滑共享限速。
 
-垂域问答的“评估配置 → 管理搜索服务”支持保存多组 Tavily API Key、停启用和测试连接。
-新增或编辑时可先点“测试连通性”，试搜一次，不保存配置。
-默认按优先级从小到大尝试，只有请求失败才切换；也可为本批次指定一组。
-网页配置保存后对新批次和重跑立即生效，进行中的批次沿用启动时的配置。
-没有启用网页配置时，继续使用 `config/judges.yaml` 和 `.env` 中的默认搜索源与 Key。
+垂域问答的“评估配置 → 管理搜索服务”支持多组 Tavily、内部检索（`search_internal`）及内部 Google 代理（`google`）。
+点“测试连通性”可用当前配置试搜一次，不保存配置。
+垂域问答与事实性校验默认并行请求所有已启用的服务（包括同类型的不同账号）。请停用不希望参与检索的备用账号。
+每个源先过滤空正文，再按各自的 TopK（1–20，旧配置及新增默认 3）取结果。内部检索和 Google 的召回量由请求体控制，
+Tavily 请求的 max_results 等于 TopK；有效结果不足时不追加请求。结果按列表顺序交错合并、按 URL 去重，
+最多返回各源 TopK 之和。“上移／下移”调整交错顺序。单源超时或报错不丢弃其他源的结果。
+每个已保存的搜索服务可设置最大并发数（1–64，默认 8）。同一服务进程内，该服务的批量评估请求和连通性测试共用并发上限。
+满额时在当前接口的超时预算内等待空位；等待超时按请求失败处理。修改上限无需重启，也不会取消正在请求的检索。
+也可以为本批次指定一组或关闭检索（关闭的是 `web_search`，不影响 `fetch_page` 等独立工具）。
+网页配置保存后对新批次和重跑立即生效，进行中的批次沿用启动时的配置。没有保存过配置时沿用
+`config/judges.yaml` 和 `.env`；已保存的配置全部停用时，不回退到 YAML 检索。
+
+内部检索和内部 Google 代理可直接在 Web 填写完整 HTTP(S) 接口 URL（含 POST 路径）、API Key 和签名标识
+（`traffic_identity` 或 `cpId`），不需要预先配置环境变量。配置和试搜沿用评估台的访问权限；检索由服务端发出，不跟随重定向。
+“请求体 JSON”是模板，例如 `{"from":"team","sregion":"cn","need_box_ids":[],"filters":{"language":"zh"}}`。
+按目标接口填写任意业务字段，包括嵌套参数；实际请求保留这些字段，覆盖 `query`（内部检索还会生成 `sn`），再按工具协议签名。
+不要把 Key 等敏感信息填入模板。Tavily 使用固定接口和请求格式，只需提供 Key。
+
+`AUTO_EVAL_SEARCH_CONFIG` 保留给旧 Web 地址绑定和 YAML/CLI，用法见
+[`config/search_providers.example.json`](config/search_providers.example.json)。使用 YAML/CLI 的内部检索或 Google 代理时，
+仍需对应 `legacy` 条目和环境变量 Key；旧名 `search_plan_internal` 和 `SEARCH_PLAN_INTERNAL_API_KEY` 继续兼容。
+
 搜索 Key 加密保存在 `runs/web_settings/search_providers.json`，不会返回给浏览器或写入任务历史。
 搜索和模型服务都属于全局管理配置，应仅向可信操作者开放评估台。
+
+**事实性校验**是与任务类、垂域问答并列的独立工作区。每行可粘贴 `query ||| answer`，也可上传含
+`query`、`answer` 和可选 `context` 的 JSONL。API 使用 `POST /api/eval`，传入 `mode: "fact_check"` 与 `items`，
+随后通过 `/api/eval/{task_id}/stream` 接收逐题结果。`question`、`回复内容` 和交互时间／地点字段沿用垂域问答的输入别名。
+它复用现有模型与检索工具，使用轻量单裁判，不做垂域分类或打分。结果包含 `relevance`（`relevant` / `partial` / `irrelevant`）、
+`truthfulness`（`ok` 核验通过 / `nok` 有事实错误 / `unclear` 无法确认 / `na` 不适用）、两维理由、`rationale`、待核验事实与证据。
+只有所有事实都得到支持才判 `ok`；任何事实被有效证据反驳则判 `nok`；缺证或未核完不当成错误。三种适用结果的占比使用同一分母，不含 `na` 或技术失败。
+裁判明细少于其识别的事实条数时，不会判为 `ok`。解析时拒绝同名键，只忽略已知的空 `facts2`。
+最终 JSON 解析或校验失败时复用已有证据重试，不重新查证；含首次共最多三次，仍失败则记为技术失败，不当成 `unclear`。
+该模式共用检索服务与并发上限，支持历史、重跑及 JSON／JSONL／CSV／XLSX 导出。
+逐题结果下的「检索记录」默认折叠，可查看 `web_search` 的调用次数、关键词及返回的链接和摘要。
 
 **终止**：在该终端按 `Ctrl+C`。
 
@@ -132,5 +160,5 @@ python -m uvicorn auto_eval.web.server:app --host 0.0.0.0 --port 8502
 1. 评测集样本（确认 `EvalItem` 字段对齐）；
 2. 模型接入 key（代理 / 火山 ARK / Moonshot 等，按 `models.yaml` + `judges.yaml` 的 `api_key_env`）；
 3. 自研 agent 的调用方式（HTTP / Python 函数 / 命令行 → 选对应 runner）；
-4. 联网检索服务（Tavily / SerpAPI / Bing 三选一）；
+4. 联网检索服务（可配置多个来源并行检索）；
 5. 裁判模型须支持 function calling（glm-5.2 / glm-4.7 / Moonshot kimi 等可用；注意某些代理上的 deepseek-v4 会因 tools 格式报错，详见 [项目文档 §9 Q2](docs/项目文档.md)）。

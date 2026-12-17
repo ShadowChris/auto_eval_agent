@@ -29,6 +29,7 @@ from ..operation_conversation import MAX_QUERY_IMAGES, operation_query_images
 
 Mode = Literal[
     "single",
+    "fact_check",
     "compare",
     "online",
     "process",
@@ -147,6 +148,18 @@ def normalize_single_item(obj: dict) -> dict:
     return item
 
 
+def normalize_fact_check_item(obj: dict) -> dict:
+    """Share text/context aliases, but omit QA routing and competitor inputs."""
+    normalized = normalize_single_item(obj)
+    item = {key: normalized[key] for key in ("query", "answer", "context") if key in normalized}
+    item_id = obj.get("id")
+    if item_id is not None:
+        if not isinstance(item_id, str) or not item_id.strip():
+            raise ValueError("id 必须是非空字符串")
+        item["id"] = item_id.strip()
+    return item
+
+
 def _extract_text_context(parts: list[str]) -> tuple[list[str], str | None]:
     """提取紧跟 query 的可选 ``@context: ...`` 段，并保持旧位置格式兼容。"""
     if len(parts) < 2 or not parts[1].lower().startswith(_CONTEXT_PREFIX):
@@ -214,6 +227,11 @@ def parse_text(text: str, mode: Mode) -> tuple[list[dict], list[str]]:
         parts = [p.strip() for p in line.split("|||")]
         parts, context = _extract_text_context(parts)
         try:
+            if mode == "fact_check":
+                if len(parts) != 2:
+                    raise ValueError("事实性校验每行需 query [||| @context: 背景] ||| answer")
+                items.append(normalize_fact_check_item({"query": parts[0], "answer": parts[1], "context": context}))
+                continue
             if mode == "single":
                 if len(parts) < 2:
                     raise ValueError("单评模式每行至少需 query ||| answer")
@@ -313,13 +331,15 @@ def _parse_jsonl_rows(content: str, mode: Mode) -> tuple[list[dict], list[str]]:
         if not isinstance(obj, dict):
             errors.append(f"第 {ln} 行必须是 JSON 对象")
             continue
-        if mode == "single":
+        if mode in ("single", "fact_check"):
             try:
-                normalized = normalize_single_item(obj)
+                normalized = normalize_fact_check_item(obj) if mode == "fact_check" else normalize_single_item(obj)
             except ValueError as exc:
                 errors.append(f"第 {ln} 行 {exc}")
                 continue
-            keys = ("query", "answer", "context", "competitor", "reference", "category", "source_data")
+            keys = ("id", "query", "answer", "context") if mode == "fact_check" else (
+                "query", "answer", "context", "competitor", "reference", "category", "source_data",
+            )
             items.append({key: normalized[key] for key in keys if normalized.get(key)})
             continue
         q = obj.get("question") or obj.get("query")

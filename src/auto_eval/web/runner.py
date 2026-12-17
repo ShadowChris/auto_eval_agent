@@ -15,6 +15,7 @@ import traceback
 import uuid
 from contextlib import nullcontext
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
 from ..analysis.operation_statistics import summarize_operation_results
@@ -32,6 +33,8 @@ from ..judges import (
     ensure_classified,
 )
 from ..judges.base import JudgeOutputParseError, flush_web_trace_records
+from ..judges.fact_check.service import FACT_CHECK_MAX_ROUNDS, FactCheckJudge, FactCheckOutputError
+from ..judges.tools import web_search_hits
 from ..judges.ensemble import (
     aggregate_operation_scores,
     aggregate_pairs,
@@ -81,6 +84,11 @@ def _default_task_concurrency(task: Task) -> int:
 
 def _selected_judge_configs(task: Task, cfg: AppConfig) -> list:
     """解析评估视角；任务类固定终端用户，模型服务与其独立。"""
+    if task.mode == "fact_check":
+        if not cfg.judges:
+            raise ValueError("事实性校验缺少裁判配置")
+        judge = next((j for j in cfg.judges if j.persona == "end_user"), cfg.judges[0])
+        return [judge.model_copy(update={"enable_python": False})]
     if task.mode == "operation":
         terminal = next(
             (judge for judge in cfg.judges if judge.persona == "end_user"),
@@ -642,11 +650,20 @@ async def _run(
     _providers = cfg.eval_options.effective_providers()
     search_override = cfg.eval_options._managed_search if task.mode == "single" else None
     search_kwargs = {"search_override": search_override} if search_override is not None else {}
+    fact_check = task.mode == "fact_check"
+    if fact_check:
+        search_kwargs["max_rounds"] = FACT_CHECK_MAX_ROUNDS
     clients = [
         JudgeClient(j, _providers, cfg.eval_options.search_topk, **search_kwargs)
         for j in judges_cfg
     ]
-    skill_router = SkillRouter(cfg.domain_skills) if cfg.domain_skills else None
+    fact_judge = None
+    if fact_check:
+        search_hits = cfg.eval_options._managed_search_hits or partial(
+            web_search_hits, providers=_providers, topk=cfg.eval_options.search_topk,
+        )
+        fact_judge = FactCheckJudge(clients[0], search_hits)
+    skill_router = SkillRouter(cfg.domain_skills) if not fact_check and cfg.domain_skills else None
     operation_knowledge = cfg.expert_knowledge.get("operation")
     rubrics = [
         RubricJudge(
@@ -659,13 +676,13 @@ async def _run(
             enable_classify=cfg.eval_options.enable_classify,
             fallback_to_evaluation_time=task.mode != "single",
         )
-        for c in clients
+        for c in ([] if fact_check else clients)
     ]
-    pair_judges = [PairwiseJudge(c, evaluation_time=evaluation_time) for c in clients]
+    pair_judges = [] if fact_check else [PairwiseJudge(c, evaluation_time=evaluation_time) for c in clients]
     rich_profile = cfg.visual_modes.get("rich_content")
     rich_judges = (
         [RichContentJudge(client, rich_profile) for client in clients]
-        if rich_profile is not None
+        if not fact_check and rich_profile is not None
         else []
     )
     # rich_content_quality：挂卡识别裁判可独立于回答评测裁判
@@ -1101,6 +1118,7 @@ async def _run(
                                             rich_judges=rich_judges,
                                             visual_judge=visual_judge,
                                             task=task,
+                                            **({"fact_judge": fact_judge} if fact_judge is not None else {}),
                                         ),
                                         timeout=eval_timeout,
                                     )
@@ -1116,12 +1134,12 @@ async def _run(
                                 break
                             except Exception as e:
                                 last_error = e
-                                format_error = task.mode == "operation" and isinstance(e, JudgeOutputParseError)
-                                if format_error:
+                                format_error = isinstance(e, JudgeOutputParseError)
+                                if format_error and task.mode in {"operation", "fact_check"}:
                                     for _, record in pending_judge_traces[trace_start:]:
                                         record["status"] = "invalid_output"
                                         record["output_validation_error"] = str(e)
-                                retryable = is_retriable_llm_error(e) or format_error
+                                retryable = is_retriable_llm_error(e) or (task.mode == "operation" and format_error)
                                 will_retry = attempt == 0 and retryable
                                 log_event(
                                     "单题评测",
@@ -1144,6 +1162,8 @@ async def _run(
                         "query": item_dict.get("query", ""),
                         "error": f"{type(last_error).__name__}: {last_error}",
                     }
+                    if isinstance(last_error, FactCheckOutputError):
+                        error_result["search_calls"] = [call.model_dump(mode="json") for call in last_error.search_calls]
                     if task.mode == "operation" and _is_multi_group_operation(item_dict):
                         error_result.update(
                             _operation_group_failure_result(item_dict, last_error)
@@ -1587,9 +1607,20 @@ async def _eval_one(
     rich_judges=None,
     visual_judge=None,
     task=None,
+    fact_judge: FactCheckJudge | None = None,
 ) -> dict:
     t0 = time.perf_counter()
     item = _to_evalitem(item_dict, idx)
+    if mode == "fact_check":
+        if fact_judge is None:
+            raise ValueError("事实性校验裁判未初始化")
+        answer = item_dict["answer"]
+        result = await fact_judge.evaluate(item, answer)
+        return {
+            "query": item.question, "context": item.context, "answer": answer, "item_id": item.id,
+            **result.model_dump(mode="json"),
+            "latency_s": round(time.perf_counter() - t0, 1),
+        }
     out: dict = {"query": item.question}
     if item.context:
         out["context"] = item.context
@@ -2005,6 +2036,24 @@ def _duration_stats(rows: list[dict], field: str) -> dict:
 
 
 def _summarize(task: Task, cfg: AppConfig) -> dict:
+    if task.mode == "fact_check":
+        done = [row for row in task.results if row.get("truthfulness") and not row.get("error")]
+        truthfulness = collections.Counter(row["truthfulness"] for row in done)
+        applicable = sum(truthfulness[key] for key in ("ok", "nok", "unclear"))
+        reason_counts = collections.Counter()
+        for row in done:
+            reasons = {fact["reason_code"] for fact in row.get("facts", []) if fact.get("reason_code") not in (None, "supported")}
+            if row.get("coverage") == "incomplete":
+                reasons.add("not_checked")
+            reason_counts.update(reasons)
+        return {
+            "mode": task.mode, "total": len(task.results), "done": len(done),
+            "failed": sum(bool(row.get("error")) for row in task.results),
+            "relevance_counts": dict(collections.Counter(row["relevance"] for row in done)),
+            "truthfulness_counts": dict(truthfulness), "truthfulness_applicable": applicable,
+            "truthfulness_rates": {key: truthfulness[key] / applicable if applicable else None for key in ("ok", "nok", "unclear")},
+            "reason_counts": dict(reason_counts),
+        }
     if task.mode == "rich_content":
         return _summarize_rich_content(task)
     if task.mode == "rich_content_quality":

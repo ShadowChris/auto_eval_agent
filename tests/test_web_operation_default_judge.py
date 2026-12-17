@@ -5,7 +5,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_web_groups_operation_features_separately_from_single_qa() -> None:
+def test_web_groups_operation_features_separately_from_qa_and_fact_check() -> None:
     app_js = (PROJECT_ROOT / "src/auto_eval/web/static/app.js").read_text(encoding="utf-8")
     index_html = (PROJECT_ROOT / "src/auto_eval/web/static/index.html").read_text(encoding="utf-8")
 
@@ -20,13 +20,15 @@ def test_web_groups_operation_features_separately_from_single_qa() -> None:
     ]
     assert """@click="openEvaluationPage('operation')">任务类""" in index_html
     assert """@click="openEvaluationPage('single')">垂域问答类""" in index_html
-    assert "v-show=\"workspacePage!=='single'\" class=\"operation-tabs\"" in index_html
+    assert """@click="openEvaluationPage('fact_check')">事实性校验""" in index_html
+    assert """v-show="workspacePage!=='single' && workspacePage!=='fact_check'" class="operation-tabs""" in index_html
     assert "v-if=\"workspacePage==='evaluation'\" class=\"history-comparison-toolbar\"" in index_html
     assert "if (scrollToResults) workspacePage.value = evaluationPageForMode(mode.value);" in app_js
     assert 'const workspacePage = ref("evaluation");' in app_js
     assert 'const mode = ref("operation");' in app_js
     # 模式标签也用于历史记录。
     assert 'single: "垂域问答类"' in app_js
+    assert 'fact_check: "事实性校验"' in app_js
     assert 'rich_content: "垂域视觉评测"' in app_js
 
 
@@ -34,13 +36,13 @@ def test_single_and_operation_default_to_end_user_judge() -> None:
     app_js = (PROJECT_ROOT / "src/auto_eval/web/static/app.js").read_text(encoding="utf-8")
     index_html = (PROJECT_ROOT / "src/auto_eval/web/static/index.html").read_text(encoding="utf-8")
 
-    assert '["single", "operation", "operation_multi_group", "rich_content"].includes(targetMode)' in app_js
+    assert '["single", "fact_check", "operation", "operation_multi_group", "rich_content"].includes(targetMode)' in app_js
     assert 'String(judge.display || "").trim() === "终端用户"' in app_js
     assert 'judge.persona === "end_user"' in app_js
-    assert 'if (!["operation", "operation_multi_group"].includes(mode.value)) return judges.value;' in app_js
+    assert 'if (!["operation", "operation_multi_group", "fact_check"].includes(mode.value)) return judges.value;' in app_js
     assert 'judges: ["operation", "operation_multi_group"].includes(mode.value)' in app_js
     assert 'v-for="j in visibleJudges"' in index_html
-    assert ':disabled="mode===\'operation\' || mode===\'operation_multi_group\'"' in index_html
+    assert """:disabled="['operation','operation_multi_group','fact_check'].includes(mode)""" in index_html
     assert "selectedJudges.value = defaultJudgeSelection(k)" in app_js
     assert "selectedJudges.value = defaultJudgeSelection(mode.value)" in app_js
     assert "const defaultJudgeBaseUrl = computed" in app_js
