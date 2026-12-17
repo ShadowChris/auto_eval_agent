@@ -794,15 +794,59 @@ ARBITRATOR_USER = Template(
 )
 
 
-def parse_json_loose(text: str):
-    """容错解析裁判输出的 JSON（去 ```fence、截取首尾花括号）。失败返回 None。"""
+def _decision_text(text: str) -> str:
+    """跳过前置分析段；遇到判定对象后不再解释字符串里的标签。"""
+    depth = start = 0
+    for match in re.finditer(r"</?analysis\s*>|\{", text or "", re.IGNORECASE):
+        token = match.group()
+        if token == "{":
+            if not depth:
+                break
+        elif token.startswith("</"):
+            if not depth:
+                return ""
+            depth -= 1
+            start = match.end()
+        else:
+            depth += 1
+    return "" if depth or not text else text[start:].strip()
+
+
+def _close_operation_tail(candidate: str) -> dict | None:
+    """只恢复末尾缺失的外层闭合符，不补值、不推断判定。"""
+    if not candidate.endswith(('"', ']', '}')):
+        return None
+    for suffix in ("}", "]}", "}}"):
+        try:
+            return json.loads(candidate + suffix)
+        except json.JSONDecodeError:
+            continue
+    return None
+
+
+def parse_json_loose(text: str, *, operation: bool = False):
+    """仅解析分析段之外的判定 JSON，失败返回 None。"""
+    return _parse_decision_json(_decision_text(text), operation=operation)
+
+
+def _parse_decision_json(text: str, *, operation: bool):
     if not text:
         return None
     t = text.strip()
     t = re.sub(r"^```(?:json)?\s*", "", t)
     t = re.sub(r"\s*```$", "", t).strip()
     start, end = t.find("{"), t.rfind("}")
-    if start == -1 or end == -1 or end < start:
+    if start == -1:
+        return None
+    if operation:
+        # 必须检查完整后缀，不能先截到最后一个 }，它可能只是内层对象的结尾。
+        tail = t[start:]
+        try:
+            return json.loads(tail)
+        except json.JSONDecodeError as exc:
+            if exc.pos == len(tail):
+                return _close_operation_tail(tail)
+    if end < start:
         return None
     candidate = t[start : end + 1]
     try:
@@ -851,7 +895,8 @@ def parse_json_loose(text: str):
 
 def parse_operation_group_json_loose(text: str):
     """解析多组结果，并兼容每个组对象少闭合一层花括号的常见错误。"""
-    parsed = parse_json_loose(text)
+    text = _decision_text(text)
+    parsed = _parse_decision_json(text, operation=True)
     if isinstance(parsed, dict) and isinstance(parsed.get("results"), list):
         return parsed
 
