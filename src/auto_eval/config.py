@@ -158,10 +158,34 @@ class OperationIssueType(BaseModel):
         return self
 
 
+class PersonalizationDimension(BaseModel):
+    name: str
+    description: str
+    scale: Literal[5] = 5
+    criteria: list[str]
+    score_anchors: dict[int, str]
+
+    @model_validator(mode="after")
+    def validate_anchors(self):
+        if set(self.score_anchors) != {1, 3, 5}:
+            raise ValueError("个性化评分必须包含且仅包含 1、3、5 分")
+        return self
+
+
 class OperationPolicy(BaseModel):
     """任务类专属判定政策；仅由 operation skill 渲染进视觉裁判 Prompt。"""
 
+    expected_result_rules: list[str] = Field(default_factory=list)
     personalization_rules: list[str] = Field(default_factory=list)
+    personalization_dimensions: dict[Literal["satisfaction", "privacy"], PersonalizationDimension] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def validate_independent_dimensions(self):
+        # 已冻结的旧快照没有结构化维度，也没有独立的预期规则。
+        if self.personalization_dimensions and (not self.personalization_rules or len(self.personalization_dimensions) != 2):
+            raise ValueError("请完整配置个性化规则及两个独立维度")
+        return self
+
     prior_knowledge: list[str] = Field(default_factory=list)
     scope_rules: list[str] = Field(default_factory=list)
     single_turn_scope_rules: list[str] = Field(default_factory=list)

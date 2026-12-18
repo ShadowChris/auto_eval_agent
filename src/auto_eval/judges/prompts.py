@@ -169,11 +169,19 @@ OPERATION_SYSTEM = Template(
 {% for rule in policy.decision_order %}
 {% if multi_turn and loop.first %}1. 按【多轮会话】规则{% if latest_turn %}只对当前轮{% else %}逐轮{% endif %}执行 Query 一致性门禁。{% else %}{{ loop.index }}. {{ rule }}{% endif %}
 {% endfor %}
-correctness 与维度分独立判断，不得只根据 total 推导 correctness。{% if personalized %}
+correctness 与维度分独立判断，不得只根据 total 推导 correctness。{% if has_expected %}
+
+【预期结果验收】
+{% for rule in policy.expected_result_rules %}- {{ rule }}
+{% endfor %}{% endif %}{% if personalized %}
 
 【个性化任务验收与独立评分】
 {% for rule in policy.personalization_rules %}- {{ rule }}
-{% endfor %}两个评分均需简短理由，写入 personalization，不要写入 rubric。
+{% endfor %}{% for key, dim in policy.personalization_dimensions.items() %}
+{{ dim.name }}（{{ key }}，满分 {{ dim.scale }}，独立评分）：{{ dim.description }}
+{% for rule in dim.criteria %}- {{ rule }}
+{% endfor %}{% for score, anchor in dim.score_anchors.items() %}- {{ score }} 分（{{ score_labels[score] }}）：{{ anchor }}
+{% endfor %}{% endfor %}两个评分均需简短理由，写入 personalization，不要写入 rubric。
 {% endif %}
 
 
@@ -274,7 +282,7 @@ correctness 与维度分独立判断，不得只根据 total 推导 correctness�
 特别注意：rubric 对象只包含下列维度；写 total、correctness、issue_types 等组级字段前必须先用 `}` 完整关闭 rubric。
 {"results":[{% raw %}{"group_id":"<用户消息中的group_id>","task_type":"simple|complex","rubric":{% endraw %}{ {% for d in dims %}"{{ d.name }}": {"total": <1-{{ d.scale }} 整数或null>, "reason": "<该维度的证据和评分理由>"}{% if not loop.last %}, {% endif %}{% endfor %} }{% raw %},"total":<适用维度加权总分或null>,"correctness":"ok|nok|no_support|others","issue_types":[],"need_review_cate":[],"cards":[{"type":"<已知key或other>","observed_name":"<可见名称>","visible_content":"<可见内容>","target":"<对应目标>","relation_to_query":"direct|supporting|unrelated|unclear","suitability":"suitable|unsuitable|unclear","reason":"<理由>","evidence_frames":[1]}],"is_low_level":"yes|no","rationale":"<完整判定理由>"}{% endraw %}{% raw %}]}{% endraw %}
 {% else %}
-先输出紧凑的 <analysis> 证据摘要，再输出一行 JSON；不重复抄写规则，不展开与判定无关的过程。rubric 的 key 必须严格使用维度名；不适用维度填 null：
+{% if has_expected %}以下第 2 步须列明人工预期终态，第 4、7 步必须按它验收，不能仅计入独立评分。{% endif %}{% if personalized %}以下 1–7 步、rationale 和 rubric 禁用用户画像。反查：删除画像后，通用判定及理由必须完全成立；先锁定通用结果，再用画像评 personalization。{% endif %}先输出紧凑的 <analysis> 证据摘要，再输出一行 JSON；不重复抄写规则，不展开与判定无关的过程。rubric 的 key 必须严格使用维度名；不适用维度填 null：
 <analysis>
 1. 【Query 一致性门禁】{% if latest_turn %}只对当前轮{% elif multi_turn %}按轮次逐条{% endif %}逐字记录录屏中明确属于原始用户指令的 Query，并与评测输入 Query 核对。只忽略空格、换行、标点等展示格式差异，不进行同义改写推断；任务执行面板的规划或步骤、工具调用文字、agent 回复都不能代替原始用户 Query。内容不一致，或录屏 Query 未展示完整、被遮挡、模糊、无法辨认时，直接输出 others / 录屏Query无法与输入Query一致核验，所有维度和总分填 null，并停止以下执行评判。
 2. 【原始目标】列出原 query 的生效目标及关键约束，先记录验收方式（功能入口、状态变化、查询结果或内容交付），再核验参数欠指定设置入口规则；确定完成边界、任务形态、有效时间窗和条件；目标只用于整题验收，不拆独立 case，也不新增用户没要求的动作。

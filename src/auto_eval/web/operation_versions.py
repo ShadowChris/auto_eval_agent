@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict
 import yaml
 
 from .. import media, operation_keyframes
+from ..operation_personalization import LABELS
 from ..paths import PROJECT_ROOT, RUNS_DIR
 
 
@@ -221,6 +222,7 @@ def standard_details(version: str) -> dict:
     return {
         **manifest.model_dump(mode="json"),
         "policy": skill["operation_policy"],
+        "personalization_labels": LABELS,
         "rubrics": skill.get("rubrics") or snapshot["rubrics"],
         "skill_rules": skill.get("rules") or "",
         "expert_knowledge": snapshot.get("expert_knowledge"),

@@ -76,7 +76,7 @@ async def test_personalized_verdict_and_ordinary_prompt():
                 data["rubric"]["隐私保护"] = 1
             if "门禁用例" in user:
                 data.update(correctness="others", need_review_cate=[QUERY_ALIGNMENT_ISSUE])
-                data.pop("personalization")
+                data.pop("personalization", None)
             return SimpleNamespace(content=json.dumps(data, ensure_ascii=False), rounds=1,
                                    used_search=False, tool_trace=[], search_queries=[], truncated=False)
 
@@ -91,7 +91,21 @@ async def test_personalized_verdict_and_ordinary_prompt():
         assert (await run(version)).personalization is None
     assert prompts[0] == prompts[1]
     assert "personalization" not in prompts[1][0]
+    expected = await run("operation-v1.1", expected_result="选素餐")
+    assert expected.personalization is None
+    assert "【预期结果验收】" in prompts[-1][0] and "选素餐" in prompts[-1][1]
+    assert "personalization" not in prompts[-1][0]
+    with pytest.raises(ValueError, match="不支持预期结果"):
+        validate_conversation_snapshot([{"GT": "选素餐"}], {"evaluation_snapshot": standard_snapshot("operation-v1.0")})
+    legacy = {"operation_skill": {"operation_policy": {"personalization_rules": ["旧版共用规则"]}}}
+    validate_conversation_snapshot([{"GT": "选素餐"}], {"evaluation_snapshot": legacy})
+    profile = await run("operation-v1.1", user_profile_snapshot="偏好清淡")
+    assert profile.personalization == ratings()
+    assert "【预期结果验收】" not in prompts[-1][0]
+    for label in ("1 分（nok）", "3 分（pok）", "5 分（ok）"):
+        assert prompts[-1][0].count(label) == 2
     score = await run("operation-v1.1", user_profile_snapshot={"口味": "清淡"}, expected_result="选素餐")
+    assert "【预期结果验收】" in prompts[-1][0]
     assert "个性化满足度" in prompts[-1][0]
     assert "清淡" in prompts[-1][1] and "选素餐" in prompts[-1][1]
     verdict = aggregate_operation_scores([score], dims, EnsembleConfig(), .6)
@@ -105,7 +119,7 @@ async def test_personalized_verdict_and_ordinary_prompt():
         assert sheets[name][0]["个性化满足度"] == "pok"
         assert sheets[name][0]["理由_隐私保护"] == "未披露无关信息"
     assert jsonl_export_rows(snapshot)[0]["evaluation"]["personalization"] == ratings()
-    gated = await run("operation-v1.1", expected_result="门禁用例")
+    gated = await run("operation-v1.1", user_profile_snapshot="素食", expected_result="门禁用例")
     assert all(entry["score"] is None for entry in gated.personalization.values())
 
 

@@ -250,7 +250,8 @@ createApp({
       ["scope_rules", "评估范围"], ["single_turn_scope_rules", "单轮范围"],
       ["multi_turn_rules", "多轮规则"], ["evidence_rules", "视觉证据规则"],
       ["query_image_rules", "用户输入图片"], ["conditional_rules", "条件任务"],
-      ["personalization_rules", "个性化验收与独立评分"],
+      ["expected_result_rules", "预期结果验收规则"],
+      ["personalization_rules", "个性化评估规则及评分维度"],
       ["low_level_rules", "低级错误"], ["prior_knowledge", "通用先验"],
     ];
     const versionBusy = ref(false);

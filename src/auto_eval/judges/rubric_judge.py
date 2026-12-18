@@ -13,7 +13,7 @@ from ..config import RubricDim
 from ..expert_knowledge import render_expert_knowledge
 from ..llm_stream import build_openai_client, stream_chat_completion
 from ..media import encode_frame
-from ..operation_personalization import DIMENSIONS, gate_scores, parse_personalization
+from ..operation_personalization import DIMENSIONS, LABELS, gate_scores, parse_personalization
 from ..observability import bind_chain_context, log_event
 from ..schema import EvalItem, OperationSingleScore, SingleScore
 
@@ -411,10 +411,17 @@ class RubricJudge:
             personal = {k: v for k, v in (
                 ("用户画像", item.user_profile_snapshot), ("人工预期结果", item.expected_result),
             ) if v}
-            if personal and not policy.personalization_rules:
+            # 旧 v1.1 冻结快照中画像和预期共用开关，重跑时保留旧输出协议。
+            legacy = bool(policy.personalization_rules and not policy.personalization_dimensions)
+            personalized = bool(item.user_profile_snapshot or (legacy and item.expected_result))
+            if personalized and not policy.personalization_rules:
                 raise ValueError("所选任务标准不支持个性化输入")
+            if item.expected_result and not (policy.expected_result_rules or legacy):
+                raise ValueError("所选任务标准不支持预期结果")
             system = self.operation_templates["OPERATION_SYSTEM"].render(
-                personalized=bool(personal),
+                personalized=personalized,
+                has_expected=bool(item.expected_result),
+                score_labels=LABELS,
                 persona=self.client.persona,
                 dims=dims,
                 scale=dims[0].scale if dims else 5,
@@ -582,7 +589,7 @@ class RubricJudge:
                     for card in getattr(self.expert_knowledge, "result_cards", [])
                 },
             )
-            if personal:
+            if personalized:
                 try:
                     score.personalization = (
                         gate_scores() if any(c in OPERATION_INPUT_GATE_CATEGORIES for c in score.need_review_cate)
