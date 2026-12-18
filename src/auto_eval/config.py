@@ -161,6 +161,7 @@ class OperationIssueType(BaseModel):
 class OperationPolicy(BaseModel):
     """任务类专属判定政策；仅由 operation skill 渲染进视觉裁判 Prompt。"""
 
+    personalization_rules: list[str] = Field(default_factory=list)
     prior_knowledge: list[str] = Field(default_factory=list)
     scope_rules: list[str] = Field(default_factory=list)
     single_turn_scope_rules: list[str] = Field(default_factory=list)

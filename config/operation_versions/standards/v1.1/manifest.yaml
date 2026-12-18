@@ -1,0 +1,7 @@
+id: operation-v1.1
+name: v1.1
+updated_at: 2026-12-18
+previous: operation-v1.0
+policy_hash: 8bfe1d2afc147f7fc5e043d541e1b6a4f04a39ce129249e35df216bd35bf8dec
+changes:
+  - 新增可选用户画像和预期结果，独立评价个性化满足度与隐私保护。

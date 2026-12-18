@@ -23,7 +23,7 @@ BUNDLE_ROOT = PROJECT_ROOT / "config" / "operation_versions"
 DEFAULTS_PATH = RUNS_DIR / "settings" / "operation_versions.json"
 DEFAULT_KEYFRAME_VERSION = "keyframe-v1.1"
 LEGACY_KEYFRAME_VERSION = "keyframe-v1.0"
-DEFAULT_STANDARD_VERSION = "operation-v1.0"
+DEFAULT_STANDARD_VERSION = "operation-v1.1"
 KeyframeConfig = media.KeyframeConfig | operation_keyframes.KeyframeConfig
 
 

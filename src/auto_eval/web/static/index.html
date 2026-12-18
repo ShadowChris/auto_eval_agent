@@ -259,7 +259,7 @@
                     <small v-if="row.incoming_id && row.incoming_id !== row.key">id: {{ row.incoming_id }}</small>
                   </td>
                   <td><div class="append-preview-cell" :title="row.query">{{ row.query || '—' }}</div></td>
-                  <td><div class="append-preview-cell" :title="row.context">{{ row.context || '未提供' }}</div></td>
+                  <td><div class="append-preview-cell" :title="row.context">{{ row.context || '未提供' }}</div><div v-if="row.has_profile" class="hint">已提供用户画像</div><div v-if="row.expected_result" class="hint">预期：{{ row.expected_result }}</div></td>
                   <td><div class="append-preview-cell append-path-cell" :title="row.video_path">{{ row.video_path || '未提供' }}</div></td>
                   <td><div class="append-preview-cell append-path-cell" :title="formatAppendPreviewImages(row.query_images)">{{ formatAppendPreviewImages(row.query_images) }}</div><small v-if="row.attachment_url_domain || row.attachment_url_ip" class="hint" :title="formatAttachmentUrls({attachmentUrlDomain:row.attachment_url_domain,attachmentUrlIp:row.attachment_url_ip})">域名链接：{{ row.attachment_url_domain ? '已提供' : '未提供' }} · IP 备用：{{ row.attachment_url_ip ? '已提供' : '未提供' }}</small></td>
                   <td>{{ formatAppendPreviewTimeRange(row) }}</td>
@@ -370,7 +370,8 @@
         <p v-if="mode==='operation'" class="hint">支持 JSONL、CSV、XLSX。表格必需列：<strong>query</strong>，以及 <strong>id / index / 序号</strong> 至少一列。非空 id 直接复用，缺失时按 index 或序号生成。视频优先读取 <strong>video_path</strong>；没有该列时使用<strong>原文件名</strong>拼接，<strong>文件路径</strong>可选。Excel 优先读取“合并数据”工作表。</p>
         <p v-if="mode==='operation'" class="hint">video_path 支持本地路径或 HTTP/HTTPS 视频直链；开始评估时临时下载，单题评估结束后删除临时原视频。下载或视频校验失败会显示在对应题目下方。</p>
         <p v-else class="hint">示例：{"id":"rich_001","query":"北京明天天气怎么样","context":"当前地点北京","video_path":"data/rich_content/weather.mp4","category":"weather","answer_text":"北京明天晴","content_start_time":0,"content_end_time":18.5}</p>
-        <p v-if="mode==='operation'" class="hint op-optional-fields-help">可选字段：id（题号）、context（背景）、attachment_url_domain / attachment_url_ip（同一张用户图片的域名/IP 地址）、agent_statement / answer（自述）、task_start_time / task_end_time（任务起止时间，单位秒）。图片域名地址优先，为空或读取失败时尝试 IP 地址；两者为空则无附件图片。不再读取 attachment_path；仍支持显式 query_images 多图和手动上传。视频及图片在开始评估时校验。多轮优先用 session_group（会话字符串）和 turn_index（从0开始的轮次）归组，同组按轮次排序；这两个字段为空时，兼容连续的 is_start/is_end（TRUE/FALSE）首尾标记。每轮必须提供完整视频中的起止秒数；每轮独立勾选、评估和重跑，自动携带截至本轮的历史 Query、Answer 和画面，仅评本轮承接要求，导出保持原始行序。</p>
+        <p v-if="mode==='operation'" class="hint op-optional-fields-help">可选字段：id（题号）、context（背景）、user_profile_snapshot（用户画像）、expected_result / GT（预期结果）、attachment_url_domain / attachment_url_ip（同一张用户图片的域名/IP 地址）、agent_statement / answer（自述）、task_start_time / task_end_time（任务起止时间，单位秒）。图片域名地址优先，为空或读取失败时尝试 IP 地址；两者为空则无附件图片。不再读取 attachment_path；仍支持显式 query_images 多图和手动上传。视频及图片在开始评估时校验。多轮优先用 session_group（会话字符串）和 turn_index（从0开始的轮次）归组，同组按轮次排序；这两个字段为空时，兼容连续的 is_start/is_end（TRUE/FALSE）首尾标记。每轮必须提供完整视频中的起止秒数；每轮独立勾选、评估和重跑，自动携带截至本轮的历史 Query、Answer 和画面，仅评本轮承接要求，导出保持原始行序。</p>
+        <p v-if="mode==='operation'" class="hint">个性化评估需选择 v1.1 或更新标准。画像和预期会发给模型，随数据集保留和导出，请先脱敏。</p>
         <div v-if="datasetImportSummary" class="summary dataset-import-summary">
           <span>格式 {{ datasetImportSummary.format }}</span>
           <span v-if="datasetImportSummary.sheet != null">工作表 {{ datasetImportSummary.sheet }}</span>
@@ -412,7 +413,7 @@
                   <div v-if="row.input_error" class="err">输入异常（将保留为失败行）：{{ row.input_error }}</div>
                   <div v-for="warning in row.input_warnings" :key="warning" class="hint">{{ warning }}</div>
                 </td>
-                <td><div class="append-preview-cell" :title="row.context">{{ row.context || '未提供' }}</div></td>
+                <td><div class="append-preview-cell" :title="row.context">{{ row.context || '未提供' }}</div><div v-if="row.has_profile" class="hint">已提供用户画像</div><div v-if="row.expected_result" class="hint">预期：{{ row.expected_result }}</div></td>
                 <td><div class="append-preview-cell append-path-cell" :title="row.video_path">{{ row.video_path || '未提供' }}</div></td>
                 <td><div class="append-preview-cell append-path-cell" :title="formatAppendPreviewImages(row.query_images)">{{ formatAppendPreviewImages(row.query_images) }}</div><small v-if="row.attachment_url_domain || row.attachment_url_ip" class="hint" :title="formatAttachmentUrls({attachmentUrlDomain:row.attachment_url_domain,attachmentUrlIp:row.attachment_url_ip})">域名链接：{{ row.attachment_url_domain ? '已提供' : '未提供' }} · IP 备用：{{ row.attachment_url_ip ? '已提供' : '未提供' }}</small></td>
                 <td>{{ formatAppendPreviewTimeRange(row) }}</td>
@@ -439,6 +440,10 @@
         </div>
         <textarea v-model="entry.item.query" rows="2" :placeholder="mode==='operation' ? '操作意图(query)，如：设一个明天早上7点的闹钟' : '用户问题(query)，如：北京明天天气怎么样'"></textarea>
         <textarea v-model="entry.item.context" rows="2" placeholder="(可选) 可信背景(context)，如：当前时间为晚上10点；设备时区为北京时间"></textarea>
+        <template v-if="mode==='operation'">
+          <textarea v-model="entry.item.user_profile_snapshot" rows="2" placeholder="（可选）用户画像：仅填写必要信息，会发送给裁判模型并保存到历史记录"></textarea>
+          <textarea v-model="entry.item.expected_result" rows="2" placeholder="（可选）预期结果：明确要求达到的终态，留空沿用通用标准"></textarea>
+        </template>
         <div v-if="mode==='operation'" class="op-upload query-image-upload">
           <label class="op-upload-btn">
             <input
@@ -1159,6 +1164,15 @@
           <thead><tr><th>类别</th><th>涉及 Case 数</th><th>占有效评估比例</th></tr></thead>
           <tbody><tr v-for="row in operationStatistics.review_category_rows" :key="'review-'+row.category">
             <td>{{ row.category }}</td><td>{{ row.case_count }}</td><td>{{ row.rate!=null ? (row.rate*100).toFixed(2)+'%' : '—' }}</td>
+          </tr></tbody>
+        </table>
+      </div>
+      <div v-if="operationStatistics.personalization_rows?.length" class="table-scroll">
+        <table>
+          <thead><tr><th>独立维度</th><th>有效数</th><th>均分</th><th>OK</th><th>POK</th><th>NOK</th></tr></thead>
+          <tbody><tr v-for="row in operationStatistics.personalization_rows" :key="row.dimension">
+            <td>{{ row.dimension }}</td><td>{{ row.count }}</td><td>{{ row.mean ?? '—' }}</td>
+            <td v-for="key in ['ok_rate','pok_rate','nok_rate']" :key="key">{{ row[key]==null ? '—' : (row[key]*100).toFixed(2)+'%' }}</td>
           </tr></tbody>
         </table>
       </div>

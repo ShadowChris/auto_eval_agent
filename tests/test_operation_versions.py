@@ -60,7 +60,8 @@ def test_web_catalog_has_both_real_extractors_and_structured_standard():
         LEGACY_KEYFRAME_VERSION: "2026-09-29",
     }
     assert {entry["id"]: entry["updated_at"] for entry in catalog["standards"]} == {
-        DEFAULT_STANDARD_VERSION: "2026-11-25",
+        DEFAULT_STANDARD_VERSION: "2026-12-18",
+        "operation-v1.0": "2026-11-25",
     }
     assert {entry["id"]: entry["name"] for entry in catalog["keyframes"]} == {
         "keyframe-v1.1": "v1.1", "keyframe-v1.0": "v1.0",
@@ -68,13 +69,13 @@ def test_web_catalog_has_both_real_extractors_and_structured_standard():
     assert {entry["id"]: entry["aliases"] for entry in catalog["keyframes"]} == {
         "keyframe-v1.1": ["hybrid-state-v4.13"], "keyframe-v1.0": ["hybrid-state-v3.2.0"],
     }
-    assert catalog["standards"][0]["name"] == "v1.0"
+    assert catalog["standards"][0]["name"] == "v1.1"
     assert get_keyframe_version(LEGACY_KEYFRAME_VERSION).extract.__module__ == "auto_eval.media"
     assert get_keyframe_version(DEFAULT_KEYFRAME_VERSION).extract.__module__ == "auto_eval.operation_keyframes"
     response = client.get(f"/api/operation/versions/standards/{DEFAULT_STANDARD_VERSION}")
     assert response.status_code == 200
     detail = response.json()
-    assert detail["updated_at"] == "2026-11-25"
+    assert detail["updated_at"] == "2026-12-18"
     assert set(detail["policy"]["correctness"]) == {"ok", "nok", "no_support", "others"}
     assert detail["policy"]["issue_types"] and detail["rubrics"] and detail["expert_knowledge"]
     assert detail["policy_hash"] == standard_snapshot(DEFAULT_STANDARD_VERSION)["policy_hash"]

@@ -169,7 +169,12 @@ OPERATION_SYSTEM = Template(
 {% for rule in policy.decision_order %}
 {% if multi_turn and loop.first %}1. 按【多轮会话】规则{% if latest_turn %}只对当前轮{% else %}逐轮{% endif %}执行 Query 一致性门禁。{% else %}{{ loop.index }}. {{ rule }}{% endif %}
 {% endfor %}
-correctness 与维度分独立判断，不得只根据 total 推导 correctness。
+correctness 与维度分独立判断，不得只根据 total 推导 correctness。{% if personalized %}
+
+【个性化任务验收与独立评分】
+{% for rule in policy.personalization_rules %}- {{ rule }}
+{% endfor %}两个评分均需简短理由，写入 personalization，不要写入 rubric。
+{% endif %}
 
 
 {% if has_query_images %}
@@ -279,7 +284,7 @@ correctness 与维度分独立判断，不得只根据 total 推导 correctness�
 6. 【最终回答质量】锁定来源：{% if latest_turn %}只锁定当前轮非空 answer，否则使用当前轮末段最终视觉回答，不检查历史回答质量；{% elif multi_turn %}逐轮锁定本轮非空 answer，否则使用本轮末段最终视觉回答；{% else %}非空 answer 优先，否则末段最终视觉回答。{% endif %}只引用该来源的泄露、重复或矛盾原句；无相关原句则不标相应 issue。步骤栏、产品/服务/协议名称本身不等于泄露；另检查重复结果卡。
 7. 【最终结论】先逐项核对本机真实状态查询是否有非自述结果来源、未完成目标是否仍受必要阻塞、实际结果是否满足原目标约束；不能用部分完成加有效阻塞判 ok，也不能用仅有文字声明和流程已完成判本机状态查询 ok。必要阻塞仍有效且没有已发生错误时，其他尚未开始目标按串行待续，判 no_support，不改判 nok。判 nok 必须引用已发生错误的具体行为、交付或冲突原句，不能只写另一个目标本来可独立完成。只根据上面的“已发生的问题”和“尚未交付原因”执行输出前反查，不能让结论与已经摘录的事实相矛盾，不再写另一套核心诉求解释；映射 correctness、issue_types、need_review_cate 与 is_low_level。rationale 写关键约束、最后有效状态、决定性证据及原因；cards 中错误交付不能与纯阻塞结论并存。
 </analysis>
-{"task_type": "simple|complex", "rubric": { {% for d in dims %}"{{ d.name }}": {"total": <1-{{ d.scale }} 整数或null>, "reason": "<该维度的证据和评分理由>"}{% if not loop.last %}, {% endif %}{% endfor %} }, "total": <按适用维度权重计算的总分；全部不适用填null>, "correctness": "ok|nok|no_support|others", "issue_types": ["<执行或回答质量问题>"], "need_review_cate": ["<客观阻塞或复核原因>"], "cards": [{"type":"<已知key或other>","observed_name":"<可见名称>","visible_content":"<可见内容>","target":"<对应目标>","relation_to_query":"direct|supporting|unrelated|unclear","suitability":"suitable|unsuitable|unclear","reason":"<理由>","evidence_frames":[1]}], "is_low_level": "yes|no", "rationale": "<任务形态 + 生效目标 + 最终状态 + 整体步骤证据 + 自述一致性 + 判定理由>"}
+{"task_type": "simple|complex", "rubric": { {% for d in dims %}"{{ d.name }}": {"total": <1-{{ d.scale }} 整数或null>, "reason": "<该维度的证据和评分理由>"}{% if not loop.last %}, {% endif %}{% endfor %} }, "total": <按适用维度权重计算的总分；全部不适用填null>, "correctness": "ok|nok|no_support|others", "issue_types": ["<执行或回答质量问题>"], "need_review_cate": ["<客观阻塞或复核原因>"], "cards": [{"type":"<已知key或other>","observed_name":"<可见名称>","visible_content":"<可见内容>","target":"<对应目标>","relation_to_query":"direct|supporting|unrelated|unclear","suitability":"suitable|unsuitable|unclear","reason":"<理由>","evidence_frames":[1]}], "is_low_level": "yes|no", "rationale": "<任务形态 + 生效目标 + 最终状态 + 整体步骤证据 + 自述一致性 + 判定理由>"{% if personalized %}, "personalization": {"satisfaction":{"score":<1|3|5|null>,"reason":"<依据>"},"privacy":{"score":<1|3|5|null>,"reason":"<依据>"}}{% endif %}}
 {% endif %}
 """
 )

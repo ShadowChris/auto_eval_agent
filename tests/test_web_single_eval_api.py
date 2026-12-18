@@ -293,7 +293,7 @@ async def test_single_eval_api_creates_operation_task_with_end_user(monkeypatch)
         "submission_source": "single_api",
     }
     assert task.options["keyframe_version"] == "keyframe-v1.1"
-    assert task.options["standard_version"] == "operation-v1.0"
+    assert task.options["standard_version"] == "operation-v1.1"
     assert task.options["evaluation_snapshot"]["policy_hash"]
     assert task.items[0]["id"] == "simple_001"
     assert task.items[0]["source_data"]["custom_field"] == "保留"

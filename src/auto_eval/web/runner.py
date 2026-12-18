@@ -71,6 +71,7 @@ from .operation_runs import (
     validate_conversation_snapshot, verify_frame_item, verify_frames,
 )
 from .operation_versions import DEFAULT_KEYFRAME_VERSION, canonical_keyframe_version, is_registered_keyframe_version
+from ..operation_personalization import personal_inputs
 
 
 logger = logging.getLogger(__name__)
@@ -149,7 +150,7 @@ def _record_progress(task: Task, item_index: int, payload: dict) -> dict:
     return event_payload
 
 
-def _to_evalitem(item: dict, idx: int) -> EvalItem:
+def _to_evalitem(item: dict, idx: int, *, operation: bool = False) -> EvalItem:
     meta = dict(item.get("metadata") or {})
     if item.get("frames"):
         meta["frames"] = item["frames"]  # operation：抽好的关键帧路径，裁判读取后 encode 成 image_url
@@ -159,6 +160,7 @@ def _to_evalitem(item: dict, idx: int) -> EvalItem:
         id=item.get("id", f"q{idx}"),
         question=item["query"],
         context=item.get("context"),
+        **(personal_inputs(item) if operation else {}),
         has_ref=bool(item.get("reference")),
         reference=item.get("reference"),
         category=item.get("category", "default"),
@@ -1484,7 +1486,8 @@ async def _eval_operation_groups(
     use_joint = (
         requested_strategy.startswith("multi_group") and len(evaluable) >= 2
         and not any(
-            ((variant.get("item") or {}).get("query_images") or (variant.get("item") or {}).get("turns"))
+            ((variant.get("item") or {}).get("query_images") or (variant.get("item") or {}).get("turns")
+             or personal_inputs(variant.get("item") or {}))
             for variant in evaluable
         )
     )
@@ -1520,7 +1523,7 @@ async def _eval_operation_groups(
             group_item = variant["item"]
             row = _operation_group_result_base(variant)
             try:
-                eval_item = _to_evalitem(group_item, 0)
+                eval_item = _to_evalitem(group_item, 0, operation=True)
                 answer = str(group_item.get("answer") or "")
                 scores = await asyncio.gather(*[
                     judge.score(eval_item, "answer", answer, eval_mode="operation")
@@ -1610,7 +1613,7 @@ async def _eval_one(
     fact_judge: FactCheckJudge | None = None,
 ) -> dict:
     t0 = time.perf_counter()
-    item = _to_evalitem(item_dict, idx)
+    item = _to_evalitem(item_dict, idx, operation=mode == "operation")
     if mode == "fact_check":
         if fact_judge is None:
             raise ValueError("事实性校验裁判未初始化")
@@ -1964,6 +1967,8 @@ def _fill_operation_verdict(out: dict, v) -> None:
     out["task_type"] = v.task_type
     out["correctness"] = "no_support" if v.correctness == "others" else v.correctness
     out["judge_correctness"] = v.correctness
+    if getattr(v, "personalization", None):
+        out["personalization"] = v.personalization
     out["total"] = round(v.total, 2) if v.total is not None else None
     out["rubric"] = {key: round(value, 2) for key, value in v.rubric.items()}
     out["rubric_reasons"] = v.rubric_reasons or {}

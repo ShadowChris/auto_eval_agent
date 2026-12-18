@@ -15,6 +15,7 @@ from ..judges import prompts
 from ..paths import RUNS_DIR
 from ..operation_conversation import OPERATION_ROUND_FRAME_VERSION
 from .operation_versions import canonical_keyframe_version
+from ..operation_personalization import personal_inputs
 
 
 EXECUTION_MODES = {"full", "extract_only", "evaluate_only"}
@@ -34,6 +35,12 @@ def frame_items(item: dict) -> list[dict]:
 def validate_conversation_snapshot(items: list[dict], options: dict) -> None:
     """旧规则快照不能静默用于新多轮 Case，也不能无提示改写历史标准。"""
     snapshot = options.get("evaluation_snapshot")
+    if options.get("execution_mode") != "extract_only":
+        rules = ((snapshot or {}).get("operation_skill", {}).get("operation_policy") or {})
+        for item in items:
+            for row in frame_items(item):
+                if not row.get("input_error") and personal_inputs(row) and not rules.get("personalization_rules"):
+                    raise ValueError("当前评估标准不支持个性化输入，请选择 operation-v1.1 或更新版本新建评估")
     if options.get("execution_mode") == "extract_only" or not snapshot:
         return
     if not any(row.get("turns") for item in items for row in frame_items(item)):
