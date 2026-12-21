@@ -60,6 +60,15 @@ def gate_scores() -> dict:
     return {key: {"score": None, "reason": "录屏输入门禁未通过，不评分"} for key in DIMENSIONS}
 
 
+def personalization_labels(result: dict) -> dict[str, str | None]:
+    """下游消费的档位；没有评分时不将缺失值误判为 nok。"""
+    scores = {} if result.get("error") else result.get("personalization") or {}
+    return {
+        "personalization_satisfaction": LABELS.get((scores.get("satisfaction") or {}).get("score")),
+        "privacy_protection": LABELS.get((scores.get("privacy") or {}).get("score")),
+    }
+
+
 def display_scores(result: dict) -> dict:
     fields = {}
     for key, name in DIMENSIONS.items():

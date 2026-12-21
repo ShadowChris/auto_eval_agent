@@ -71,7 +71,7 @@ from .operation_runs import (
     validate_conversation_snapshot, verify_frame_item, verify_frames,
 )
 from .operation_versions import DEFAULT_KEYFRAME_VERSION, canonical_keyframe_version, is_registered_keyframe_version
-from ..operation_personalization import personal_inputs
+from ..operation_personalization import personal_inputs, personalization_labels
 
 
 logger = logging.getLogger(__name__)
@@ -1188,6 +1188,8 @@ async def _run(
             res["started_at"] = started_wall
             res["finished_at"] = finished_wall
             if task.mode == "operation":
+                if "personalization_satisfaction" not in res:
+                    res.update(personalization_labels(res))
                 evidence_rows = [row for row in frame_items(item_dict) if id(row) not in invalid_frame_rows]
                 res["execution_mode"] = execution_mode
                 res["frame_count"] = sum(len(row.get("frames") or []) for row in evidence_rows)
@@ -1384,6 +1386,7 @@ def _write_eval_error(
 def _operation_group_result_base(variant: dict) -> dict:
     group_item = variant.get("item") if isinstance(variant.get("item"), dict) else {}
     return {
+        **personalization_labels({}),
         "group_id": variant.get("group_id"),
         "group_name": variant.get("group_name"),
         "group_role": variant.get("group_role") or "experiment",
@@ -1969,6 +1972,7 @@ def _fill_operation_verdict(out: dict, v) -> None:
     out["judge_correctness"] = v.correctness
     if getattr(v, "personalization", None):
         out["personalization"] = v.personalization
+    out.update(personalization_labels(out))
     out["total"] = round(v.total, 2) if v.total is not None else None
     out["rubric"] = {key: round(value, 2) for key, value in v.rubric.items()}
     out["rubric_reasons"] = v.rubric_reasons or {}

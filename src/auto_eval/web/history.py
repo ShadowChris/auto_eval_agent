@@ -5,7 +5,7 @@ XLSX 直接生成 OOXML，避免给项目额外引入 openpyxl / xlsxwriter 依�
 """
 from __future__ import annotations
 
-from ..operation_personalization import DISPLAY_COLUMNS, display_scores
+from ..operation_personalization import DISPLAY_COLUMNS, display_scores, personalization_labels
 
 import json
 import logging
@@ -718,6 +718,7 @@ def _jsonl_evaluation(
     task_status: str,
     *,
     fact_check: bool = False,
+    operation: bool = False,
 ) -> dict:
     if result is not None:
         status = "failed" if result.get("error") else "completed"
@@ -750,6 +751,8 @@ def _jsonl_evaluation(
     for key, value in (result or {}).items():
         if key not in excluded and key not in evaluation and key != "error":
             evaluation[key] = value
+    if operation and result is None:
+        evaluation.update(personalization_labels({}))
     return evaluation
 
 
@@ -835,6 +838,7 @@ def jsonl_export_rows(snapshot: dict) -> list[dict]:
                 progress,
                 str(snapshot.get("status") or ""),
                 fact_check=snapshot.get("mode") == "fact_check",
+                operation=snapshot.get("mode") == "operation",
             ),
             "eval_run": {
                 **eval_run,
@@ -904,6 +908,7 @@ def _operation_multi_jsonl_rows(snapshot: dict) -> list[dict]:
                 group_result,
                 {},
                 str(snapshot.get("status") or ""),
+                operation=True,
             )
             evaluation["status"] = (
                 (group_result or {}).get("evaluation_status")
@@ -947,6 +952,7 @@ def _with_operation_compat(data: dict) -> dict:
 
     def normalize_row(original: dict) -> dict:
         row = dict(original)
+        row.update(personalization_labels(row))
         if "card_presence" in row:
             row["card_presence"] = {
                 "ok": "是", "nok": "否", "present": "是", "absent": "否", "unclear": "",
@@ -1793,6 +1799,7 @@ def operation_item_result_row(snapshot: dict, item_index: int) -> dict:
         dataset_name=str(normalized.get("dataset_name") or ""),
     )
     row = dict(rows[item_index])
+    row.update(personalization_labels(aligned[item_index]))
 
     raw_evidence = aligned[item_index].get("route_evidence") or []
     if isinstance(raw_evidence, str):

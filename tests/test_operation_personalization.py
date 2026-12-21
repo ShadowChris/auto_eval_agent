@@ -113,12 +113,23 @@ async def test_personalized_verdict_and_ordinary_prompt():
     _fill_operation_verdict(row, verdict)
     assert row["total"] == 5 and row["correctness"] == "ok"
     assert row["personalization"] == ratings()
+    assert row["personalization_satisfaction"] == "pok"
+    assert row["privacy_protection"] == "ok"
     snapshot = {"mode": "operation", "items": [{"id": "x", "query": "点餐"}], "results": [row]}
     sheets = export_rows(snapshot)
     for name in ("逐题结果", "评估结果"):
         assert sheets[name][0]["个性化满足度"] == "pok"
         assert sheets[name][0]["理由_隐私保护"] == "未披露无关信息"
     assert jsonl_export_rows(snapshot)[0]["evaluation"]["personalization"] == ratings()
+    # 历史记录只保存原始分数，读取时也要补齐下游字段。
+    row.pop("personalization_satisfaction")
+    row.pop("privacy_protection")
+    row["personalization"] = ratings(1)
+    evaluation = jsonl_export_rows(snapshot)[0]["evaluation"]
+    assert evaluation["personalization_satisfaction"] == "nok"
+    assert evaluation["privacy_protection"] == "ok"
+    row["personalization"] = ratings(None)
+    assert jsonl_export_rows(snapshot)[0]["evaluation"]["personalization_satisfaction"] is None
     gated = await run("operation-v1.1", user_profile_snapshot="素食", expected_result="门禁用例")
     assert all(entry["score"] is None for entry in gated.personalization.values())
 
