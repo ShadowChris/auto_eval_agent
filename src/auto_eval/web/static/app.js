@@ -250,6 +250,8 @@ createApp({
       ["scope_rules", "评估范围"], ["single_turn_scope_rules", "单轮范围"],
       ["multi_turn_rules", "多轮规则"], ["evidence_rules", "视觉证据规则"],
       ["query_image_rules", "用户输入图片"], ["conditional_rules", "条件任务"],
+      ["expected_result_rules", "预期结果验收规则"],
+      ["personalization_rules", "个性化评估规则及评分维度"],
       ["low_level_rules", "低级错误"], ["prior_knowledge", "通用先验"],
     ];
     const versionBusy = ref(false);
@@ -503,7 +505,7 @@ createApp({
           compare: "每行一题：query [||| @context: 背景] ||| answerA ||| answerB [||| reference]",
           online: "每行一题：query [||| @context: 背景] [||| reference]   （后端现场调模型生成回答，再盲评）",
           process: "每行一题：query [||| @context: 背景] ||| answer ||| trace [||| reference]",
-          operation: "可逐题上传，也可导入 JSONL、CSV、XLSX：query、query_images(可选)、context(可选)、video_path、agent_statement(可选)、task_start_time/task_end_time(可选，单位秒)；相对媒体路径以项目根目录为基准。",
+          operation: "可逐题上传，也可导入 JSONL、CSV、XLSX：query、query_images(可选)、context(可选)、user_profile_snapshot/用户画像(可选)、expected_result/GT/预期结果(可选)、video_path、agent_statement(可选)、task_start_time/task_end_time(可选，单位秒)；相对媒体路径以项目根目录为基准。",
           operation_multi_group: "分别导入至少两组任务类 JSONL、CSV 或 XLSX，按 case_id 对齐并校验 query；同一 case 的多组录屏使用同一次模型调用和同一套任务类标准评估。",
           rich_content: "可逐题上传，也可导入 JSONL：query、context(可选)、video_path、category/answer_text/content_start_time/content_end_time(均可选)；普通图片不算挂卡，回答区域蓝色文字按 Superlink 统计。",
           rich_content_quality: "综合评测：先视觉识别挂卡/Superlink（需选识别裁判），再将结果注入盲评裁判做回答质量评测（可多选）。格式与垂域视觉评测相同。",
@@ -564,6 +566,8 @@ createApp({
       incoming_no: index + 1,
       key: importedPreviewKey(item, index),
       incoming_id: String(item.id || `第${index + 1}条`),
+      has_profile: !!item.user_profile_snapshot || item.turns?.some(t => t.user_profile_snapshot),
+      expected_result: item.expected_result || item.turns?.map(t => t.expected_result).filter(Boolean).join("；"),
       query: item.query || "",
       context: (item.turns || []).length
         ? item.turns.filter(turn => turn.context).map(turn => `第${turn.turn_index}轮：${turn.context}`).join("\n")
@@ -1236,6 +1240,12 @@ createApp({
           { key: "is_low_level", label: "是否低级" },
           { key: "total", label: "总分" },
           ...rubricDims.value.map((d) => ({ key: `rubric:${d}`, label: d, rubricDim: d })),
+          ...(results.value.some(r => r.personalization) ? [
+            { key: "satisfaction", label: "个性化满足度", personal: "satisfaction" },
+            { key: "satisfaction_reason", label: "理由_个性化满足度", personal: "satisfaction", reason: true },
+            { key: "privacy", label: "隐私保护", personal: "privacy" },
+            { key: "privacy_reason", label: "理由_隐私保护", personal: "privacy", reason: true },
+          ] : []),
           { key: "arbitrated", label: "仲裁" },
           { key: "rationale", label: "步骤与证据" },
           { key: "latency_s", label: "耗时" },
@@ -1843,6 +1853,8 @@ createApp({
         id: "",
         query: "",
         queryImages: [],
+        user_profile_snapshot: "",
+        expected_result: "",
         queryImageName: "",
         queryImagePreview: "",
         queryImageUploading: false,
@@ -2011,6 +2023,8 @@ createApp({
               attachmentUrlDomain: String(item.attachment_url_domain ?? item.source_data?.attachment_url_domain ?? ""),
               attachmentUrlIp: String(item.attachment_url_ip ?? item.source_data?.attachment_url_ip ?? ""),
               context: item.context || "",
+              user_profile_snapshot: item.user_profile_snapshot,
+              expected_result: item.expected_result,
               category: item.category === "default" ? "" : (item.category || ""),
               videoName: String(item.video_path || "").split(/[\\/]/).pop(),
               videoPath: item.video_path || "",
@@ -2309,6 +2323,8 @@ createApp({
           };
           if (mode.value === "operation") {
             item.category = "operation";
+            if (it.user_profile_snapshot) item.user_profile_snapshot = it.user_profile_snapshot;
+            if (typeof it.expected_result === "string") item.expected_result = it.expected_result.trim();
             item.answer = (it.answer || "").trim();
             if (it.inputError) item.input_error = it.inputError;
             if ((it.inputWarnings || []).length) item.input_warnings = [...it.inputWarnings];
@@ -2730,6 +2746,10 @@ createApp({
     }
 
     function cell(r, c) {
+      if (c.personal) {
+        const entry = r.personalization?.[c.personal];
+        return c.reason ? entry?.reason || "" : ({5: "ok", 3: "pok", 1: "nok"})[entry?.score] || "";
+      }
       if (c.key === "evaluation_status") return ({ not_evaluated: "待评估", done: "已评估", error: "失败" })[r[c.key]] || "—";
       if (c.key === "preparation_status") return r.error ? "失败" : r[c.key] === "ready" ? "已完成" : "—";
       const v = r[c.key];

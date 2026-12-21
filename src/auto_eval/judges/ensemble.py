@@ -7,6 +7,7 @@ from typing import Optional
 import numpy as np
 
 from ..config import EnsembleConfig, RubricDim
+from ..operation_personalization import aggregate_personalization
 from ..schema import (
     OperationRouteEvidence,
     OperationSingleScore,
@@ -329,6 +330,9 @@ def aggregate_operation_scores(
         )
 
     return OperationVerdict(
+        personalization=aggregate_personalization(
+            scores, any(category in OPERATION_INPUT_GATE_CATEGORIES for category in need_review_cate),
+        ),
         item_id=scores[0].item_id,
         model=scores[0].model,
         rubric=rubric_mean,

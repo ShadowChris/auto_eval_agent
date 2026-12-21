@@ -5,6 +5,8 @@
 """
 from __future__ import annotations
 
+from ..operation_personalization import personal_statistics
+
 import re
 from collections import Counter
 from typing import Any, Iterable
@@ -115,6 +117,7 @@ def summarize_operation_results(
     )
     return {
         "total_cases": total,
+        **personal_statistics(valid),
         "valid_count": valid_count,
         "failed_count": failed,
         "pending_count": pending,

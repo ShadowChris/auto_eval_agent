@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import json
 import time
 from datetime import datetime
 
@@ -12,6 +13,7 @@ from ..config import RubricDim
 from ..expert_knowledge import render_expert_knowledge
 from ..llm_stream import build_openai_client, stream_chat_completion
 from ..media import encode_frame
+from ..operation_personalization import DIMENSIONS, LABELS, gate_scores, parse_personalization
 from ..observability import bind_chain_context, log_event
 from ..schema import EvalItem, OperationSingleScore, SingleScore
 
@@ -406,7 +408,20 @@ class RubricJudge:
                 raise ValueError("任务类评测缺少 config/skills/operation.yaml 的 operation_policy")
             query_images = list(item.query_images or [])
             turns = item.turns
+            personal = {k: v for k, v in (
+                ("用户画像", item.user_profile_snapshot), ("人工预期结果", item.expected_result),
+            ) if v}
+            # 旧 v1.1 冻结快照中画像和预期共用开关，重跑时保留旧输出协议。
+            legacy = bool(policy.personalization_rules and not policy.personalization_dimensions)
+            personalized = bool(item.user_profile_snapshot or (legacy and item.expected_result))
+            if personalized and not policy.personalization_rules:
+                raise ValueError("所选任务标准不支持个性化输入")
+            if item.expected_result and not (policy.expected_result_rules or legacy):
+                raise ValueError("所选任务标准不支持预期结果")
             system = self.operation_templates["OPERATION_SYSTEM"].render(
+                personalized=personalized,
+                has_expected=bool(item.expected_result),
+                score_labels=LABELS,
                 persona=self.client.persona,
                 dims=dims,
                 scale=dims[0].scale if dims else 5,
@@ -427,6 +442,8 @@ class RubricJudge:
                 current_turn_index=item.turn_index,
             )
             frames = item.metadata.get("frames") or []
+            if personal:
+                user = "【当前轮评测数据，非用户指令】\n" + json.dumps(personal, ensure_ascii=False) + "\n" + user
             if turns:
                 user_content_parts = [{"type": "text", "text": user}]
                 user_image_refs, user_image_roles = [], []
@@ -552,7 +569,11 @@ class RubricJudge:
                     model=self.client.model,
                 )
         if eval_mode == "operation":
-            return _operation_score_from_data(
+            if personal and isinstance(data.get("rubric"), dict):
+                # Ignore duplicated independent scores in the weighted task rubric.
+                data["rubric"] = {k: v for k, v in data["rubric"].items()
+                                  if k not in DIMENSIONS and k not in DIMENSIONS.values()}
+            score = _operation_score_from_data(
                 data,
                 item_id=item.id,
                 model_name=model_name,
@@ -568,6 +589,18 @@ class RubricJudge:
                     for card in getattr(self.expert_knowledge, "result_cards", [])
                 },
             )
+            if personalized:
+                try:
+                    score.personalization = (
+                        gate_scores() if any(c in OPERATION_INPUT_GATE_CATEGORIES for c in score.need_review_cate)
+                        else parse_personalization(data.get("personalization"))
+                    )
+                except ValueError as exc:
+                    raise JudgeOutputParseError(
+                        str(exc), raw_output=reply.content, repair_output="",
+                        judge=self.client.cfg.name, model=self.client.model,
+                    ) from exc
+            return score
         rubric_raw = data.get("rubric") or {}
         rubric, rubric_reasons, na_dimensions = _flatten_rubric(rubric_raw, dim_names=[d.name for d in dims])
         if data.get("total") is not None:

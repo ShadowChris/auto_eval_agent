@@ -5,6 +5,8 @@ XLSX 直接生成 OOXML，避免给项目额外引入 openpyxl / xlsxwriter 依�
 """
 from __future__ import annotations
 
+from ..operation_personalization import DISPLAY_COLUMNS, display_scores, personalization_labels
+
 import json
 import logging
 import math
@@ -716,6 +718,7 @@ def _jsonl_evaluation(
     task_status: str,
     *,
     fact_check: bool = False,
+    operation: bool = False,
 ) -> dict:
     if result is not None:
         status = "failed" if result.get("error") else "completed"
@@ -748,6 +751,8 @@ def _jsonl_evaluation(
     for key, value in (result or {}).items():
         if key not in excluded and key not in evaluation and key != "error":
             evaluation[key] = value
+    if operation and result is None:
+        evaluation.update(personalization_labels({}))
     return evaluation
 
 
@@ -833,6 +838,7 @@ def jsonl_export_rows(snapshot: dict) -> list[dict]:
                 progress,
                 str(snapshot.get("status") or ""),
                 fact_check=snapshot.get("mode") == "fact_check",
+                operation=snapshot.get("mode") == "operation",
             ),
             "eval_run": {
                 **eval_run,
@@ -902,6 +908,7 @@ def _operation_multi_jsonl_rows(snapshot: dict) -> list[dict]:
                 group_result,
                 {},
                 str(snapshot.get("status") or ""),
+                operation=True,
             )
             evaluation["status"] = (
                 (group_result or {}).get("evaluation_status")
@@ -945,6 +952,7 @@ def _with_operation_compat(data: dict) -> dict:
 
     def normalize_row(original: dict) -> dict:
         row = dict(original)
+        row.update(personalization_labels(row))
         if "card_presence" in row:
             row["card_presence"] = {
                 "ok": "是", "nok": "否", "present": "是", "absent": "否", "unclear": "",
@@ -1348,6 +1356,7 @@ def _operation_export_rows(
     核心评估字段。结果缺失时从原始 item 回填输入字段，评分字段留空。
     """
     export: list[dict] = []
+    show_personal = any(r.get("personalization") for r in results)
     for position, result in enumerate(results):
         raw_index = result.get("index", position)
         try:
@@ -1449,6 +1458,8 @@ def _operation_export_rows(
                 values["route_evidence"], ensure_ascii=False
             )
         exported = {key: values[key] for key in _OPERATION_EXPORT_COLUMNS}
+        if show_personal:
+            exported.update(display_scores(result))
         if "is_result_row" in item:
             exported.update({key: item[key] for key in ("case_id", "turn_index", "turn_count", "is_result_row")})
             if not item["is_result_row"]:
@@ -1603,6 +1614,7 @@ def _operation_user_result_rows(
         if item.get("is_result_row") is False:
             _clear_conversation_evaluation(values)
         projected = {key: values[key] for key in _OPERATION_USER_RESULT_COLUMNS}
+        projected.update({key: result[key] for key in DISPLAY_COLUMNS if key in result})
         if "is_result_row" in item:
             projected.update({key: item[key] for key in ("case_id", "turn_index", "turn_count", "is_result_row")})
         if item.get("evaluation_scope") == "latest_turn":
@@ -1787,6 +1799,7 @@ def operation_item_result_row(snapshot: dict, item_index: int) -> dict:
         dataset_name=str(normalized.get("dataset_name") or ""),
     )
     row = dict(rows[item_index])
+    row.update(personalization_labels(aligned[item_index]))
 
     raw_evidence = aligned[item_index].get("route_evidence") or []
     if isinstance(raw_evidence, str):
@@ -2551,6 +2564,13 @@ def _operation_statistics_sheet(payload: dict) -> tuple[list[list[Any]], set[int
     ])
     # 行号从 1 开始，与 OOXML 一致。
     bold_rows = {1, 11, 12, 17, 18, len(matrix) - 4, len(matrix) - 1}
+    if statistics.get("personalization_rows"):
+        matrix.extend([[], ["独立维度", "有效数", "均分", "OK", "POK", "NOK"]])
+        bold_rows.add(len(matrix))
+        for row in statistics["personalization_rows"]:
+            matrix.append([row["dimension"], row["count"], row["mean"],
+                           *(_display_percent(row[f"{key}_rate"]) for key in ("ok", "pok", "nok"))])
+        return matrix, bold_rows, [30, 14, 18, 14, 14, 14]
     return matrix, bold_rows, [30, 14, 18]
 
 
@@ -3134,6 +3154,9 @@ def build_operation_comparison_xlsx(payload: dict) -> bytes:
     # 每个数据组的字段与单数据组 Excel 的“评估结果”完全一致，避免两套
     # 导出白名单随功能演进产生字段差异。
     detail_fields = _OPERATION_USER_RESULT_HEADERS
+    if any(DISPLAY_COLUMNS[0] in entry for row in payload.get("union_rows") or []
+           for entry in (row.get("group_rows") or {}).values() if entry):
+        detail_fields = (*detail_fields, *DISPLAY_COLUMNS)
     union_rows = []
     for position, row in enumerate(payload.get("union_rows") or [], start=1):
         output = {

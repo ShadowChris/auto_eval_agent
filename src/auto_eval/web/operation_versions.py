@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict
 import yaml
 
 from .. import media, operation_keyframes
+from ..operation_personalization import LABELS
 from ..paths import PROJECT_ROOT, RUNS_DIR
 
 
@@ -23,7 +24,7 @@ BUNDLE_ROOT = PROJECT_ROOT / "config" / "operation_versions"
 DEFAULTS_PATH = RUNS_DIR / "settings" / "operation_versions.json"
 DEFAULT_KEYFRAME_VERSION = "keyframe-v1.1"
 LEGACY_KEYFRAME_VERSION = "keyframe-v1.0"
-DEFAULT_STANDARD_VERSION = "operation-v1.0"
+DEFAULT_STANDARD_VERSION = "operation-v1.1"
 KeyframeConfig = media.KeyframeConfig | operation_keyframes.KeyframeConfig
 
 
@@ -221,6 +222,7 @@ def standard_details(version: str) -> dict:
     return {
         **manifest.model_dump(mode="json"),
         "policy": skill["operation_policy"],
+        "personalization_labels": LABELS,
         "rubrics": skill.get("rubrics") or snapshot["rubrics"],
         "skill_rules": skill.get("rules") or "",
         "expert_knowledge": snapshot.get("expert_knowledge"),

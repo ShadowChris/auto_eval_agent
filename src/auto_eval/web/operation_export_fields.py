@@ -4,6 +4,8 @@
 """
 from __future__ import annotations
 
+from ..operation_personalization import DISPLAY_COLUMNS
+
 from typing import Any
 
 
@@ -84,7 +86,7 @@ def operation_user_result_display_row(row: dict[str, Any]) -> dict[str, Any]:
     """按统一顺序生成带用户可见表头的任务类评估结果行。"""
     return {
         OPERATION_RESULT_FIELD_LABELS.get(field, field): row.get(field, "")
-        for field in OPERATION_USER_RESULT_COLUMNS
+        for field in (*OPERATION_USER_RESULT_COLUMNS, *(key for key in DISPLAY_COLUMNS if key in row))
     }
 
 

@@ -122,6 +122,10 @@ def _completed_task() -> Task:
 
 def test_single_eval_result_uses_excel_mapping_and_json_route_evidence(monkeypatch):
     task = _completed_task()
+    task.results[0]["personalization"] = {
+        "satisfaction": {"score": 5, "reason": "充分结合"},
+        "privacy": {"score": 3, "reason": "额外提醒"},
+    }
     monkeypatch.setattr(server, "get_task", lambda task_id: task)
 
     response = server.api_eval_single_result(task.id, "simple_001", event=0)
@@ -129,6 +133,8 @@ def test_single_eval_result_uses_excel_mapping_and_json_route_evidence(monkeypat
     assert response["evaluation_status"] == "succeeded"
     assert "progress_events" not in response
     result = response["result"]
+    assert result["personalization_satisfaction"] == "ok"
+    assert result["privacy_protection"] == "pok"
     assert result["item_id"] == "simple_001"
     assert result["sessionid"] == "session-1"
     assert result["链路类型"] == "快系统；贾维斯"
@@ -293,7 +299,7 @@ async def test_single_eval_api_creates_operation_task_with_end_user(monkeypatch)
         "submission_source": "single_api",
     }
     assert task.options["keyframe_version"] == "keyframe-v1.1"
-    assert task.options["standard_version"] == "operation-v1.0"
+    assert task.options["standard_version"] == "operation-v1.1"
     assert task.options["evaluation_snapshot"]["policy_hash"]
     assert task.items[0]["id"] == "simple_001"
     assert task.items[0]["source_data"]["custom_field"] == "保留"

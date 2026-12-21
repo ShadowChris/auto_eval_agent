@@ -45,6 +45,7 @@ from ..media import extract_scene_keyframes as extract_visual_keyframes, probe_d
 from ..operation_keyframes import extract_scene_keyframes
 from ..paths import RUNS_DIR
 from ..query_images import attachment_image_fields
+from ..operation_personalization import personal_inputs
 from ..report.operation import OPERATION_REPORT_ASSETS, build_operation_report_html
 from ..table_dataset import convert_table
 from ..llm_stream import ProviderStreamError, build_openai_client, stream_chat_completion
@@ -674,6 +675,7 @@ def _append_new_item_preview(item: dict, position: int, key: str) -> dict:
     """返回可安全展示的新增题目摘要，避免把整份 source_data 原样回传。"""
     query_images = operation_query_images(item)
     attachments = attachment_image_fields(item)
+    personal = personal_inputs(item) if not item.get("input_error") else {}
     return {
         "incoming_position": position,
         "incoming_no": position + 1,
@@ -681,6 +683,8 @@ def _append_new_item_preview(item: dict, position: int, key: str) -> dict:
         "incoming_id": str(item.get("id") or f"第{position + 1}条"),
         "query": str(_append_preview_value(item, "query", "question") or ""),
         "context": str(_append_preview_value(item, "context") or ""),
+        **({"has_profile": True} if "user_profile_snapshot" in personal else {}),
+        **({"expected_result": personal["expected_result"]} if "expected_result" in personal else {}),
         "video_path": str(_append_preview_value(item, "video_path") or ""),
         "query_images": query_images,
         **attachments,
@@ -1892,6 +1896,7 @@ async def api_eval_single(req: SingleEvalReq):
             options = pin_operation_versions({
                 "judges": [judge_name], "concurrency": single_concurrency, "submission_source": "single_api",
             })
+            validate_conversation_snapshot([item], options)
         except (ValueError, OSError) as exc:
             raise HTTPException(422, str(exc)) from exc
         task = new_task(

@@ -51,7 +51,7 @@ async def test_batch_submission_with_old_id_locks_and_returns_new_id(runtime, mo
 
     async def run_without_external_calls(task, runtime_cfg):
         assert task.options["keyframe_version"] == "keyframe-v1.0"
-        assert task.options["standard_version"] == "operation-v1.0"
+        assert task.options["standard_version"] == "operation-v1.1"
 
     monkeypatch.setattr(server, "run_eval", run_without_external_calls)
     response = await server.api_eval(EvalReq(
@@ -61,7 +61,7 @@ async def test_batch_submission_with_old_id_locks_and_returns_new_id(runtime, mo
     task = tasks.get_live_task(response["task_id"])
     await task.execution
     assert response["operation_versions"] == {
-        "keyframe_version": "keyframe-v1.0", "standard_version": "operation-v1.0",
+        "keyframe_version": "keyframe-v1.0", "standard_version": "operation-v1.1",
     }
 
 

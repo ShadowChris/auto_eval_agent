@@ -39,6 +39,8 @@ class OperationTurn(BaseModel):
     query: str
     answer: str = ""
     context: str | None = None
+    user_profile_snapshot: str | dict | None = None
+    expected_result: str | None = None
     query_images: list[str] = Field(default_factory=list)
     task_start_time: float
     task_end_time: float
@@ -53,6 +55,8 @@ class EvalItem(BaseModel):
     id: str
     question: str
     context: str | None = None  # 可选背景/多模态描述
+    user_profile_snapshot: str | dict | None = None
+    expected_result: str | None = None
     has_ref: bool = True
     reference: str | None = None  # ⚠️ 仅元评测使用，禁止进入作答/盲评
     key_points: list[str] = Field(default_factory=list)  # 可接受要点（仅元评测辅助）
@@ -149,6 +153,7 @@ class OperationSingleScore(BaseModel):
     """任务类（录屏）单裁判评分，与问答类判定和错因字段解耦。"""
 
     item_id: str
+    personalization: dict | None = None
     model: str
     judge: str
     persona: str | None = None
@@ -279,6 +284,7 @@ class OperationVerdict(BaseModel):
     """任务类（录屏）聚合结论。"""
 
     item_id: str
+    personalization: dict | None = None
     model: str
     rubric: dict[str, float] = Field(default_factory=dict)
     rubric_reasons: dict[str, str] = Field(default_factory=dict)

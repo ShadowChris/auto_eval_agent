@@ -1,0 +1,145 @@
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from auto_eval.analysis.operation_statistics import summarize_operation_results
+from auto_eval.config import EnsembleConfig, load_config
+from auto_eval.judges.ensemble import aggregate_operation_scores
+from auto_eval.judges.operation_fields import QUERY_ALIGNMENT_ISSUE
+from auto_eval.judges.rubric_judge import RubricJudge
+from auto_eval.judges.skill_router import SkillRouter
+from auto_eval.operation_personalization import parse_personalization, personal_inputs
+from auto_eval.schema import EvalItem
+from auto_eval.table_dataset import convert_table
+from auto_eval.web.history import export_rows, jsonl_export_rows
+from auto_eval.web.operation_runs import validate_conversation_snapshot
+from auto_eval.web.operation_versions import standard_snapshot
+from auto_eval.web.parse_input import parse_jsonl
+from auto_eval.web.runner import _fill_operation_verdict
+
+
+def ratings(score=3):
+    return {"satisfaction": {"score": score, "reason": "仅考虑口味"},
+            "privacy": {"score": 5, "reason": "未披露无关信息"}}
+
+
+@pytest.mark.parametrize("column", ["预期结果", "GT"])
+def test_optional_inputs_and_table_aliases(tmp_path, column):
+    assert personal_inputs({"expected_result": "主字段", "GT": "别名"}) == {"expected_result": "主字段"}
+    assert personal_inputs({"user_profile_snapshot": {}, "expected_result": " "}) == {}
+    assert personal_inputs({"user_profile": "旧画像"}) == {"user_profile_snapshot": "旧画像"}
+    assert personal_inputs({"user_profile": "旧画像", "user_profile_snapshot": "新画像"}) == {
+        "user_profile_snapshot": "新画像"
+    }
+    assert personal_inputs({"metadata": {"user_profile_snapshot": {"a": 1}, "expected_result": "旧"},
+                            "expected_result": "新"}) == {"user_profile_snapshot": {"a": 1}, "expected_result": "新"}
+    path = tmp_path / "cases.csv"
+    path.write_text(f"序号,query,video_path,用户画像,{column}\n1,点餐,a.mp4,素食,选素餐\n", encoding="utf8")
+    row = convert_table(path, project_root=tmp_path).rows[0]
+    items, errors = parse_jsonl(json.dumps(row), "operation")
+    assert not errors
+    assert items[0]["user_profile_snapshot"] == "素食"
+    assert items[0]["expected_result"] == "选素餐"
+    validate_conversation_snapshot(items, {"evaluation_snapshot": standard_snapshot("operation-v1.1")})
+    with pytest.raises(ValueError, match="不支持个性化"):
+        validate_conversation_snapshot(items, {"evaluation_snapshot": standard_snapshot("operation-v1.0")})
+
+
+def test_round_isolation():
+    rows = [{"id": str(n), "query": "点餐", "video_path": "a.mp4", "session_group": "g",
+             "turn_index": n, "task_start_time": n * 5, "task_end_time": n * 5 + 3} for n in (0, 1)]
+    rows[0].update(用户画像="素食", metadata={"GT": "选素餐"})
+    items, errors = parse_jsonl("\n".join(map(json.dumps, rows)), "operation")
+    assert not errors
+    assert items[0]["expected_result"] == "选素餐"
+    assert not personal_inputs(items[1])
+
+
+@pytest.mark.asyncio
+async def test_personalized_verdict_and_ordinary_prompt():
+    cfg = load_config(Path("config"))
+    dims = cfg.domain_skills["operation"].rubrics
+    prompts = []
+
+    class Client:
+        persona = "终端用户"
+        cfg = SimpleNamespace(name="judge", persona="end_user")
+
+        async def complete(self, system, user, **kwargs):
+            prompts.append((system, user))
+            data = {"task_type": "simple", "rubric": {"操作完成度": 5, "步骤正确性": 5},
+                    "correctness": "ok", "issue_types": [], "is_low_level": "no", "rationale": "已完成"}
+            if "personalization" in system:
+                data["personalization"] = ratings()
+                data["rubric"]["隐私保护"] = 1
+            if "门禁用例" in user:
+                data.update(correctness="others", need_review_cate=[QUERY_ALIGNMENT_ISSUE])
+                data.pop("personalization", None)
+            return SimpleNamespace(content=json.dumps(data, ensure_ascii=False), rounds=1,
+                                   used_search=False, tool_trace=[], search_queries=[], truncated=False)
+
+    async def run(version, **inputs):
+        judge = RubricJudge(Client(), dims, skill_router=SkillRouter(cfg.domain_skills),
+                            operation_templates=standard_snapshot(version)["templates"])
+        item = EvalItem(id="x", category="operation", question="点餐",
+                        metadata={"category_source": "dataset"}, **inputs)
+        return await judge.score(item, "agent", "已下单", eval_mode="operation")
+
+    for version in ("operation-v1.0", "operation-v1.1"):
+        assert (await run(version)).personalization is None
+    assert prompts[0] == prompts[1]
+    assert "personalization" not in prompts[1][0]
+    expected = await run("operation-v1.1", expected_result="选素餐")
+    assert expected.personalization is None
+    assert "【预期结果验收】" in prompts[-1][0] and "选素餐" in prompts[-1][1]
+    assert "personalization" not in prompts[-1][0]
+    with pytest.raises(ValueError, match="不支持预期结果"):
+        validate_conversation_snapshot([{"GT": "选素餐"}], {"evaluation_snapshot": standard_snapshot("operation-v1.0")})
+    legacy = {"operation_skill": {"operation_policy": {"personalization_rules": ["旧版共用规则"]}}}
+    validate_conversation_snapshot([{"GT": "选素餐"}], {"evaluation_snapshot": legacy})
+    profile = await run("operation-v1.1", user_profile_snapshot="偏好清淡")
+    assert profile.personalization == ratings()
+    assert "【预期结果验收】" not in prompts[-1][0]
+    for label in ("1 分（nok）", "3 分（pok）", "5 分（ok）"):
+        assert prompts[-1][0].count(label) == 2
+    score = await run("operation-v1.1", user_profile_snapshot={"口味": "清淡"}, expected_result="选素餐")
+    assert "【预期结果验收】" in prompts[-1][0]
+    assert "个性化满足度" in prompts[-1][0]
+    assert "清淡" in prompts[-1][1] and "选素餐" in prompts[-1][1]
+    verdict = aggregate_operation_scores([score], dims, EnsembleConfig(), .6)
+    row = {"index": 0, "item_id": "x", "query": "点餐"}
+    _fill_operation_verdict(row, verdict)
+    assert row["total"] == 5 and row["correctness"] == "ok"
+    assert row["personalization"] == ratings()
+    assert row["personalization_satisfaction"] == "pok"
+    assert row["privacy_protection"] == "ok"
+    snapshot = {"mode": "operation", "items": [{"id": "x", "query": "点餐"}], "results": [row]}
+    sheets = export_rows(snapshot)
+    for name in ("逐题结果", "评估结果"):
+        assert sheets[name][0]["个性化满足度"] == "pok"
+        assert sheets[name][0]["理由_隐私保护"] == "未披露无关信息"
+    assert jsonl_export_rows(snapshot)[0]["evaluation"]["personalization"] == ratings()
+    # 历史记录只保存原始分数，读取时也要补齐下游字段。
+    row.pop("personalization_satisfaction")
+    row.pop("privacy_protection")
+    row["personalization"] = ratings(1)
+    evaluation = jsonl_export_rows(snapshot)[0]["evaluation"]
+    assert evaluation["personalization_satisfaction"] == "nok"
+    assert evaluation["privacy_protection"] == "ok"
+    row["personalization"] = ratings(None)
+    assert jsonl_export_rows(snapshot)[0]["evaluation"]["personalization_satisfaction"] is None
+    gated = await run("operation-v1.1", user_profile_snapshot="素食", expected_result="门禁用例")
+    assert all(entry["score"] is None for entry in gated.personalization.values())
+
+
+def test_personal_rates_exclude_null_and_failed_rows():
+    with pytest.raises(ValueError):
+        parse_personalization(ratings(4))
+    rows = [{"correctness": "ok", "personalization": ratings(v)} for v in (1, 3, None)]
+    rows.append({"correctness": "nok", "personalization": ratings(5), "error": "失败"})
+    sat, privacy = summarize_operation_results(rows)["personalization_rows"]
+    assert sat["count"] == 2 and sat["mean"] == 2 and sat["pok_rate"] == .5
+    assert privacy["count"] == 3 and privacy["ok_rate"] == 1
+    assert "personalization_rows" not in summarize_operation_results([{"correctness": "ok"}])

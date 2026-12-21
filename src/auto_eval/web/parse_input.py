@@ -5,7 +5,7 @@
   compare: {query, context?, answer_a, answer_b, reference?}
   online : {query, context?, reference?}
   process: {query, context?, answer, trace, reference?}
-  operation: {id?, query, query_images?, context?, video_path, answer?,
+  operation: {id?, query, query_images?, context?, user_profile_snapshot?, expected_result? (alias GT), video_path, answer?,
               task_start_time?, task_end_time?}
   rich_content: {id?, query, context?, video_path, answer_text?,
                  content_start_time?, content_end_time?, category?}
@@ -25,6 +25,7 @@ from typing import Literal
 
 from ..media import DEFAULT_TASK_START_TIME
 from ..query_images import attachment_image_fields
+from ..operation_personalization import personal_inputs
 from ..operation_conversation import MAX_QUERY_IMAGES, operation_query_images
 
 Mode = Literal[
@@ -398,6 +399,7 @@ def _parse_jsonl_rows(content: str, mode: Mode) -> tuple[list[dict], list[str]]:
             if mode == "operation":
                 try:
                     item.update(attachment_image_fields(obj))
+                    item.update(personal_inputs(obj))
                     query_images = operation_query_images(obj)
                 except ValueError as exc:
                     errors.append(f"第 {ln} 行 {exc}")
