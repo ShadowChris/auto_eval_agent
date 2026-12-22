@@ -20,6 +20,7 @@ from ..analysis.operation_statistics import (
 from ..judges.operation_fields import LEGACY_REVIEW_CATEGORIES, split_operation_issue_fields
 from .operation_export_fields import (
     OPERATION_INTERNAL_ROUND_FIELDS,
+    operation_display_inputs,
     operation_result_identity_fields,
     operation_user_result_display_row,
 )
@@ -515,6 +516,7 @@ def _standard_export(
     if "metadata.id" in record:
         identities["metadata.id"] = record["metadata.id"]
     export.update(identities)
+    export.update(operation_display_inputs(record))
     # 上传结果与历史批次共用单数据组“评估结果”的最终展示字段；额外保留
     # 报告使用的兼容字段，不让 Excel 导出与 HTML 报告互相牵制。
     export.update(operation_user_result_display_row(export))

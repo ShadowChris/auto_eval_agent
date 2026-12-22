@@ -15,10 +15,14 @@ INPUT_FIELDS = {"user_profile_snapshot": ("user_profile_snapshot", "user_profile
                 "expected_result": ("expected_result", "GT", "预期结果")}
 
 
-def personal_inputs(row: dict) -> dict:
-    """只读取专用字段，不从 context、历史判定或 reference 推断要求。"""
-    metadata = row.get("metadata")
-    sources = [row, metadata] if isinstance(metadata, dict) else [row]
+def personal_input_values(row: dict, *, fallback: dict | None = None) -> dict:
+    """统一字段优先级；仅历史展示和导出传入原始数据作为兜底。"""
+    sources = []
+    for container in (row, fallback):
+        if isinstance(container, dict):
+            sources.append(container)
+            if isinstance(container.get("metadata"), dict):
+                sources.append(container["metadata"])
     result = {}
     for key, fields in INPUT_FIELDS.items():
         value = next((src[field] for src in sources for field in fields if field in src), None)
@@ -26,9 +30,16 @@ def personal_inputs(row: dict) -> dict:
             value = value.strip()
         if value is None or value == "" or value == {}:
             continue
+        result[key] = value
+    return result
+
+
+def personal_inputs(row: dict) -> dict:
+    """只读取专用字段，不从 context、历史判定或 reference 推断要求。"""
+    result = personal_input_values(row)
+    for key, value in result.items():
         if not isinstance(value, str) and not (key == "user_profile_snapshot" and isinstance(value, dict)):
             raise ValueError(f"{key} 必须是文本" + ("或 JSON 对象" if key == "user_profile_snapshot" else ""))
-        result[key] = value
     return result
 
 

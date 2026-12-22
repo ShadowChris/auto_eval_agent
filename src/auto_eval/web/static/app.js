@@ -1186,6 +1186,12 @@ createApp({
     });
 
     const resultCols = computed(() => {
+      const inputCols = mode.value === "operation" && items.value.some(
+        item => item.expected_result || item.user_profile_snapshot
+      ) ? [
+        { key: "expected_result", label: "预期结果", personalInput: true },
+        { key: "user_profile_snapshot", label: "用户预制信息", personalInput: true },
+      ] : [];
       const contextCols = results.value.some((r) => r.context != null && r.context !== "")
         ? [{ key: "context", label: "背景" }]
         : [];
@@ -1217,7 +1223,7 @@ createApp({
       if (mode.value === "operation")
         if (loadedTaskOptions.value.execution_mode === "extract_only") return [
           { key: "item_id", label: "题号（ID）" }, { key: "query", label: "操作意图" },
-          ...contextCols, { key: "preparation_status", label: "抽帧状态" },
+          ...contextCols, ...inputCols, { key: "preparation_status", label: "抽帧状态" },
           { key: "frame_count", label: "抽帧张数" }, { key: "frame_set_id", label: "抽帧版本" },
           { key: "evaluation_status", label: "评估状态" }, { key: "duration_s", label: "耗时（秒）" },
         ];
@@ -1227,6 +1233,7 @@ createApp({
           { key: "query", label: "操作意图" },
           ...queryImageCols,
           ...contextCols,
+          ...inputCols,
           { key: "answer", label: "Agent 自述" },
           { key: "frame_count", label: "抽帧张数" },
           ...routeCols,
@@ -1342,7 +1349,7 @@ createApp({
           "card_presence", "card_count", "superlink_presence",
           "superlink_count", "answer_coverage", "needs_review", "problem_solved",
         ].includes(c.key);
-      const textColumn = ["query", "context", "answer", "answer_text", "generated_answer", "answer_a", "answer_b", "rationale", "top_issues_desc", "answer_issues", "problem_solved_reason"].includes(c.key);
+      const textColumn = c.personalInput || ["query", "context", "answer", "answer_text", "generated_answer", "answer_a", "answer_b", "rationale", "top_issues_desc", "answer_issues", "problem_solved_reason"].includes(c.key);
       let minWidth = compact ? 80 : textColumn ? 150 : 96;
       let maxWidth = compact ? 120 : c.key === "rationale" ? 380 : textColumn ? 320 : 200;
       if (c.key === "item_id") {
@@ -2733,14 +2740,17 @@ createApp({
       if (c.key === "execution_routes") return r.route_rationale || "";
       return "";
     }
+    function operationResultItem(result) {
+      const index = Number(result?.index);
+      const indexedItem = Number.isInteger(index) ? items.value[index] : null;
+      return indexedItem || items.value.find((candidate) =>
+        String(candidate?.id || "") === String(result?.item_id || "")
+      );
+    }
     function operationResultAnswer(result) {
       const direct = result?.answer;
       if (direct != null && String(direct) !== "") return direct;
-      const index = Number(result?.index);
-      const indexedItem = Number.isInteger(index) ? items.value[index] : null;
-      const item = indexedItem || items.value.find((candidate) =>
-        String(candidate?.id || "") === String(result?.item_id || "")
-      );
+      const item = operationResultItem(result);
       return item?.answer
         ?? item?.agent_statement
         ?? item?.source_data?.agent_statement
@@ -2749,6 +2759,10 @@ createApp({
     }
 
     function cell(r, c) {
+      if (c.personalInput) {
+        const value = operationResultItem(r)?.[c.key];
+        return value && typeof value === "object" ? JSON.stringify(value, null, 2) : value ?? "";
+      }
       if (c.personal) {
         const entry = r.personalization?.[c.personal];
         return c.reason ? entry?.reason || "" : ({5: "ok", 3: "pok", 1: "nok"})[entry?.score] || "";

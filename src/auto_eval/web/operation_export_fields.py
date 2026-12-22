@@ -4,9 +4,21 @@
 """
 from __future__ import annotations
 
-from ..operation_personalization import DISPLAY_COLUMNS
-
 from typing import Any
+
+from ..operation_personalization import DISPLAY_COLUMNS, personal_input_values
+
+PERSONAL_INPUT_COLUMNS = ("expected_result", "user_profile_snapshot")
+
+
+def operation_display_inputs(item: dict[str, Any]) -> dict[str, Any]:
+    """优先展示本题标准输入，旧历史回退到原表；不因异常行中断导出。"""
+    return personal_input_values(item, fallback=item.get("source_data"))
+
+
+def with_personal_inputs(columns: tuple[str, ...]) -> tuple[str, ...]:
+    position = columns.index("context") + 1
+    return columns[:position] + PERSONAL_INPUT_COLUMNS + columns[position:]
 
 
 OPERATION_CARD_FIELD_LABELS = {
@@ -84,9 +96,12 @@ def operation_result_identity_fields(
 
 def operation_user_result_display_row(row: dict[str, Any]) -> dict[str, Any]:
     """按统一顺序生成带用户可见表头的任务类评估结果行。"""
+    columns = OPERATION_USER_RESULT_COLUMNS
+    if any(key in row for key in PERSONAL_INPUT_COLUMNS):
+        columns = with_personal_inputs(columns)
     return {
         OPERATION_RESULT_FIELD_LABELS.get(field, field): row.get(field, "")
-        for field in (*OPERATION_USER_RESULT_COLUMNS, *(key for key in DISPLAY_COLUMNS if key in row))
+        for field in (*columns, *(key for key in DISPLAY_COLUMNS if key in row))
     }
 
 

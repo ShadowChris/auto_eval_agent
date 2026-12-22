@@ -53,6 +53,9 @@ from .operation_export_fields import (
     OPERATION_CARD_FIELD_LABELS as _OPERATION_CARD_LABELS,
     OPERATION_USER_RESULT_COLUMNS as _OPERATION_USER_RESULT_COLUMNS,
     OPERATION_USER_RESULT_HEADERS as _OPERATION_USER_RESULT_HEADERS,
+    PERSONAL_INPUT_COLUMNS,
+    operation_display_inputs,
+    with_personal_inputs,
     operation_result_identity_fields,
     operation_round_export_fields,
     operation_user_result_display_row as _operation_user_result_display_row,
@@ -539,6 +542,7 @@ def snapshot_payload(data: dict, *, compact: bool = False) -> dict:
     results = data.get("results") or []
     progress_events = data.get("progress_events") or {}
     if compact:
+        operation = data.get("mode") == "operation"
         item_fields = {
             "id", "query", "question", "context", "category", "source_line",
             "query_images",
@@ -555,7 +559,7 @@ def snapshot_payload(data: dict, *, compact: bool = False) -> dict:
         items = [
             {key: value for key, value in item.items() if key in item_fields or (
                 key == "video_path" and str(value).lower().startswith(("http://", "https://"))
-            )}
+            )} | (operation_display_inputs(item) if operation else {})
             for item in items
         ]
         # 历史恢复页只需要每题最近两条进度摘要；完整日志仍保留在快照中。
@@ -567,7 +571,7 @@ def snapshot_payload(data: dict, *, compact: bool = False) -> dict:
         # 兼容旧接口历史：上游可能把业务字段统一放入 metadata。
         # history 响应只做无损投影，不修改磁盘快照。
         items = [
-            {**item, "source_data": _source_data_for_item(item)}
+            {**item, **operation_display_inputs(item), "source_data": _source_data_for_item(item)}
             for item in items
         ]
     try:
@@ -816,6 +820,9 @@ def jsonl_export_rows(snapshot: dict) -> list[dict]:
         if sequence:
             row.setdefault("序号", sequence)
         row.setdefault("query", item.get("query") or item.get("question") or "")
+        if snapshot.get("mode") == "operation":
+            for key, value in operation_display_inputs(item).items():
+                row.setdefault(key, value)
         if item.get("context") is not None:
             row.setdefault("context", item.get("context"))
         if item.get("query_images"):
@@ -1357,6 +1364,10 @@ def _operation_export_rows(
     """
     export: list[dict] = []
     show_personal = any(r.get("personalization") for r in results)
+    inputs = [operation_display_inputs(item) for item in items]
+    columns = _OPERATION_EXPORT_COLUMNS
+    if any(inputs):
+        columns = with_personal_inputs(columns)
     for position, result in enumerate(results):
         raw_index = result.get("index", position)
         try:
@@ -1457,7 +1468,9 @@ def _operation_export_rows(
             values["route_evidence"] = json.dumps(
                 values["route_evidence"], ensure_ascii=False
             )
-        exported = {key: values[key] for key in _OPERATION_EXPORT_COLUMNS}
+        if 0 <= item_index < len(inputs):
+            values.update(inputs[item_index])
+        exported = {key: values.get(key, "") for key in columns}
         if show_personal:
             exported.update(display_scores(result))
         if "is_result_row" in item:
@@ -1614,7 +1627,7 @@ def _operation_user_result_rows(
         if item.get("is_result_row") is False:
             _clear_conversation_evaluation(values)
         projected = {key: values[key] for key in _OPERATION_USER_RESULT_COLUMNS}
-        projected.update({key: result[key] for key in DISPLAY_COLUMNS if key in result})
+        projected.update({key: result[key] for key in (*PERSONAL_INPUT_COLUMNS, *DISPLAY_COLUMNS) if key in result})
         if "is_result_row" in item:
             projected.update({key: item[key] for key in ("case_id", "turn_index", "turn_count", "is_result_row")})
         if item.get("evaluation_scope") == "latest_turn":
@@ -3154,6 +3167,10 @@ def build_operation_comparison_xlsx(payload: dict) -> bytes:
     # 每个数据组的字段与单数据组 Excel 的“评估结果”完全一致，避免两套
     # 导出白名单随功能演进产生字段差异。
     detail_fields = _OPERATION_USER_RESULT_HEADERS
+    if any(key in entry for row in payload.get("union_rows") or []
+           for entry in (row.get("group_rows") or {}).values() if entry
+           for key in PERSONAL_INPUT_COLUMNS):
+        detail_fields = with_personal_inputs(detail_fields)
     if any(DISPLAY_COLUMNS[0] in entry for row in payload.get("union_rows") or []
            for entry in (row.get("group_rows") or {}).values() if entry):
         detail_fields = (*detail_fields, *DISPLAY_COLUMNS)
