@@ -1,9 +1,12 @@
 import json
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from openpyxl import load_workbook
 
+from auto_eval.analysis.operation_comparison import compare_operation_batches
 from auto_eval.analysis.operation_statistics import summarize_operation_results
 from auto_eval.config import EnsembleConfig, load_config
 from auto_eval.judges.ensemble import aggregate_operation_scores
@@ -13,7 +16,11 @@ from auto_eval.judges.skill_router import SkillRouter
 from auto_eval.operation_personalization import parse_personalization, personal_inputs, personalization_labels
 from auto_eval.schema import EvalItem
 from auto_eval.table_dataset import convert_table
-from auto_eval.web.history import export_rows, jsonl_export_rows
+from auto_eval.web.history import (
+    build_operation_comparison_xlsx, build_xlsx, export_rows, jsonl_export_rows,
+    operation_comparison_batch, snapshot_payload,
+)
+from auto_eval.web.operation_comparison_import import import_operation_comparison_file
 from auto_eval.web.operation_runs import validate_conversation_snapshot
 from auto_eval.web.operation_versions import standard_snapshot
 from auto_eval.web.parse_input import parse_jsonl
@@ -141,6 +148,42 @@ async def test_personalized_verdict_and_ordinary_prompt():
     assert jsonl_export_rows(snapshot)[0]["evaluation"]["personalization_satisfaction"] is None
     gated = await run("operation-v1.1", user_profile_snapshot="素食", expected_result="门禁用例")
     assert all(entry["score"] is None for entry in gated.personalization.values())
+
+
+def test_personal_inputs_in_history_and_comparison_without_scores():
+    profile = {"口味": "清淡"}
+    snapshot = {
+        "task_id": "base", "mode": "operation", "status": "done",
+        "items": [
+            {"id": "a", "query": "点餐"},
+            {"id": "b", "query": "选早餐", "source_data": {
+                "id": "b", "query": "选早餐",
+                "metadata": {"GT": "豆浆", "user_profile_snapshot": profile}}},
+        ],
+        "results": [{"index": i, "correctness": "ok", "rationale": "已完成"} for i in range(2)],
+    }
+    for compact in (True, False):
+        item = snapshot_payload(snapshot, compact=compact)["items"][1]
+        assert item["expected_result"] == "豆浆"
+        assert item["user_profile_snapshot"] == profile
+    assert jsonl_export_rows(snapshot)[1]["expected_result"] == "豆浆"
+    book = load_workbook(BytesIO(build_xlsx(snapshot)))
+    for name in ("逐题结果", "评估结果"):
+        sheet = book[name]
+        headers = [c.value for c in sheet[1]]
+        pos = headers.index("context") + 2
+        assert sheet.cell(2, pos).value in (None, "")
+        assert sheet.cell(3, pos).value == "豆浆"
+        assert json.loads(sheet.cell(3, pos + 1).value) == profile
+    base = operation_comparison_batch(snapshot, include_source_data=True)
+    snapshot["items"].reverse()
+    snapshot["items"][0]["expected_result"] = "牛奶"
+    other = import_operation_comparison_file("other.xlsx", build_xlsx(snapshot))
+    payload = compare_operation_batches([base, other], baseline_task_id="base", include_union_rows=True)
+    sheet = load_workbook(BytesIO(build_operation_comparison_xlsx(payload)))["逐题横向对比"]
+    assert [sheet.cell(4, c.column).value for c in sheet[2] if c.value == "expected_result"] == ["豆浆", "牛奶"]
+    assert [json.loads(sheet.cell(4, c.column).value) for c in sheet[2]
+            if c.value == "user_profile_snapshot"] == [profile, profile]
 
 
 def test_personal_rates_exclude_null_and_failed_rows():

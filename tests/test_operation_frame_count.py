@@ -78,12 +78,13 @@ def test_web_result_table_displays_frame_count_in_both_execution_modes():
     static = Path(__file__).resolve().parents[1] / "src/auto_eval/web/static"
     js = (static / "app.js").read_text(encoding="utf-8")
     columns = js[js.index("    const resultCols = computed("):js.index("    function columnWidth(")]
-    cells = js[js.index("    function cell(r, c)"):js.index("    function showCellTooltip(")]
+    cells = js[js.index("    function operationResultItem(result)"):js.index("    function showCellTooltip(")]
     script = """
     const assert = require('assert').strict;
     const computed = fn => ({get value() { return fn(); }});
     const mode = {value:'operation'}, loadedTaskOptions = {value:{}};
     const results = {value:[]}, rubricDims = {value:[]};
+    const items = {value:[]};
     """ + columns + cells + """
     for (const execution_mode of ['full', 'evaluate_only', 'extract_only']) {
       loadedTaskOptions.value = {execution_mode};
@@ -93,7 +94,16 @@ def test_web_result_table_displays_frame_count_in_both_execution_modes():
       assert.equal(cell({frame_count:0}, cols[0]), 0);
       assert.equal(cell({frame_count:23, query_image_count:4}, cols[0]), 23);
     }
+    assert(!resultCols.value.some(c => c.personalInput));
+    items.value = [{id:'a'}, {id:'b', expected_result:'选素餐', user_profile_snapshot:{口味:'清淡'}}];
+    loadedTaskOptions.value = {execution_mode:'full'};
+    const inputs = resultCols.value.filter(c => c.personalInput);
+    assert.deepEqual(inputs.map(c => c.label), ['预期结果', '用户预制信息']);
+    assert.equal(cell({index:0}, inputs[0]), '');
+    assert.equal(cell({index:1}, inputs[0]), '选素餐');
+    assert.deepEqual(JSON.parse(cell({item_id:'b'}, inputs[1])), {口味:'清淡'});
     mode.value = 'single';
+    assert(!resultCols.value.some(c => c.personalInput));
     assert(!resultCols.value.some(c => c.key === 'frame_count'));
     """
     subprocess.run([node, "-e", script], check=True, capture_output=True, text=True)
