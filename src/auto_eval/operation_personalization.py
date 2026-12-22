@@ -3,9 +3,14 @@ from collections import Counter
 from typing import Any
 
 
-DIMENSIONS = {"satisfaction": "个性化满足度", "privacy": "隐私保护"}
+BASE_DIMENSIONS = {"satisfaction": "个性化满足度", "privacy": "隐私保护"}
+CITATION = "local_source_citation"
+DIMENSIONS = {**BASE_DIMENSIONS, CITATION: "有据可依-本机来源"}
+OVERALL = "个性化综合评估"
 LABELS = {5: "ok", 3: "pok", 1: "nok"}
-DISPLAY_COLUMNS = tuple(col for name in DIMENSIONS.values() for col in (name, f"理由_{name}"))
+DISPLAY_COLUMNS = (OVERALL, DIMENSIONS[CITATION], f"理由_{DIMENSIONS[CITATION]}") + tuple(
+    col for name in BASE_DIMENSIONS.values() for col in (name, f"理由_{name}")
+)
 INPUT_FIELDS = {"user_profile_snapshot": ("user_profile_snapshot", "user_profile", "用户画像", "用户信息"),
                 "expected_result": ("expected_result", "GT", "预期结果")}
 
@@ -27,9 +32,9 @@ def personal_inputs(row: dict) -> dict:
     return result
 
 
-def parse_personalization(data: Any) -> dict:
+def parse_personalization(data: Any, *, citation: bool = True) -> dict:
     result = {}
-    for key in DIMENSIONS:
+    for key in (DIMENSIONS if citation else BASE_DIMENSIONS):
         entry = data.get(key) if isinstance(data, dict) else None
         if not isinstance(entry, dict) or "score" not in entry:
             raise ValueError(f"缺少 personalization.{key}.score")
@@ -47,30 +52,45 @@ def aggregate_personalization(scores: list, gated: bool) -> dict | None:
     if not records:
         return None
     if gated:
-        return gate_scores()
+        return gate_scores(citation=any(CITATION in r for r in records))
     result = {}
     for key in DIMENSIONS:
-        votes = [r[key] for r in records]
+        votes = [r[key] for r in records if key in r]
+        if not votes:
+            continue
         winner = Counter(v["score"] for v in votes).most_common(1)[0][0]
         result[key] = next(v for v in votes if v["score"] == winner)
     return result
 
 
-def gate_scores() -> dict:
-    return {key: {"score": None, "reason": "录屏输入门禁未通过，不评分"} for key in DIMENSIONS}
+def gate_scores(*, citation: bool = True) -> dict:
+    return {key: {"score": None, "reason": "录屏输入门禁未通过，不评分"}
+            for key in (DIMENSIONS if citation else BASE_DIMENSIONS)}
+
+
+def overall_score(scores: dict) -> int | None:
+    """仅根据两项最终分计算；单项合格不能替代另一项缺失的评分。"""
+    values = [(scores.get(key) or {}).get("score") for key in BASE_DIMENSIONS]
+    if 1 in values:
+        return 1
+    if 3 in values:
+        return 3
+    return 5 if all(value == 5 for value in values) else None
 
 
 def personalization_labels(result: dict) -> dict[str, str | None]:
     """下游消费的档位；没有评分时不将缺失值误判为 nok。"""
     scores = {} if result.get("error") else result.get("personalization") or {}
     return {
+        "personalization_overall": LABELS.get(overall_score(scores)),
+        CITATION: LABELS.get((scores.get(CITATION) or {}).get("score")),
         "personalization_satisfaction": LABELS.get((scores.get("satisfaction") or {}).get("score")),
         "privacy_protection": LABELS.get((scores.get("privacy") or {}).get("score")),
     }
 
 
 def display_scores(result: dict) -> dict:
-    fields = {}
+    fields = {OVERALL: personalization_labels(result)["personalization_overall"] or ""}
     for key, name in DIMENSIONS.items():
         entry = (result.get("personalization") or {}).get(key) or {}
         fields[name] = LABELS.get(entry.get("score"), "")
@@ -82,14 +102,22 @@ def personal_statistics(rows: list[dict]) -> dict:
     records = [r["personalization"] for r in rows if r.get("personalization")]
     if not records:
         return {}
-    summary = []
-    for key, name in DIMENSIONS.items():
-        values = [(r.get(key) or {}).get("score") for r in records]
+    def summarize(name: str, values: list) -> dict:
         counts = Counter(v for v in values if v in LABELS)
         n = sum(counts.values())
-        summary.append({
+        return {
             "dimension": name, "count": n,
             "mean": round(sum(v * c for v, c in counts.items()) / n, 2) if n else None,
             **{f"{label}_rate": counts[v] / n if n else None for v, label in LABELS.items()},
-        })
-    return {"personalization_rows": summary}
+        }
+
+    return {
+        "personalization_metrics": [
+            summarize(OVERALL, [overall_score(r) for r in records]),
+            summarize(DIMENSIONS[CITATION], [(r.get(CITATION) or {}).get("score") for r in records]),
+        ],
+        "personalization_rows": [
+            summarize(name, [(r.get(key) or {}).get("score") for r in records])
+            for key, name in BASE_DIMENSIONS.items()
+        ],
+    }

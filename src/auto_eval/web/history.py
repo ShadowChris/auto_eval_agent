@@ -2564,13 +2564,13 @@ def _operation_statistics_sheet(payload: dict) -> tuple[list[list[Any]], set[int
     ])
     # 行号从 1 开始，与 OOXML 一致。
     bold_rows = {1, 11, 12, 17, 18, len(matrix) - 4, len(matrix) - 1}
-    if statistics.get("personalization_rows"):
-        matrix.extend([[], ["独立维度", "有效数", "均分", "OK", "POK", "NOK"]])
+    if statistics.get("personalization_metrics"):
+        matrix.extend([[], ["个性化指标", "有效数", "OK", "POK", "NOK"]])
         bold_rows.add(len(matrix))
-        for row in statistics["personalization_rows"]:
-            matrix.append([row["dimension"], row["count"], row["mean"],
+        for row in statistics["personalization_metrics"]:
+            matrix.append([row["dimension"], row["count"],
                            *(_display_percent(row[f"{key}_rate"]) for key in ("ok", "pok", "nok"))])
-        return matrix, bold_rows, [30, 14, 18, 14, 14, 14]
+        return matrix, bold_rows, [30, 14, 14, 14, 14]
     return matrix, bold_rows, [30, 14, 18]
 
 

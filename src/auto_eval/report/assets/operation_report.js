@@ -128,9 +128,9 @@
             + metric("有效评估", `${stats.valid_count} / ${stats.total_cases}`, `覆盖率 ${pct(stats.coverage_rate)}`)
             + metric("评估失败", esc(stats.failed_count), `待评估 ${stats.pending_count} · no_support/失败/待评估不计入 OK/NOK 率分母`)
         }</div>
-        ${!isCompare && stats.personalization_rows?.length ? `<section class="or-panel"><h3>个性化评估</h3><div class="or-table-wrap">${table(
-          ["独立维度", "有效数", "均分", "OK", "POK", "NOK"],
-          stats.personalization_rows.map(r => [esc(r.dimension), esc(r.count), esc(r.mean ?? "—"), pct(r.ok_rate), pct(r.pok_rate), pct(r.nok_rate)])
+        ${!isCompare && stats.personalization_metrics?.length ? `<section class="or-panel"><h3>个性化评估</h3><div class="or-table-wrap">${table(
+          ["个性化指标", "有效数", "OK", "POK", "NOK"],
+          stats.personalization_metrics.map(r => [esc(r.dimension), esc(r.count), pct(r.ok_rate), pct(r.pok_rate), pct(r.nok_rate)])
         )}</div></section>` : ""}
         <div class="or-panels">
           <section class="or-panel"><div class="or-panel-heading"><h3>Correctness 分布</h3><span class="or-muted">${isCompare ? "全组共同有效集合" : "全部有效评估"}</span></div><div data-or="correctness" class="or-chart"></div></section>
