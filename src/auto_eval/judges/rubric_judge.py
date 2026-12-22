@@ -590,10 +590,11 @@ class RubricJudge:
                 },
             )
             if personalized:
+                citation = "local_source_citation" in policy.personalization_dimensions
                 try:
                     score.personalization = (
-                        gate_scores() if any(c in OPERATION_INPUT_GATE_CATEGORIES for c in score.need_review_cate)
-                        else parse_personalization(data.get("personalization"))
+                        gate_scores(citation=citation) if any(c in OPERATION_INPUT_GATE_CATEGORIES for c in score.need_review_cate)
+                        else parse_personalization(data.get("personalization"), citation=citation)
                     )
                 except ValueError as exc:
                     raise JudgeOutputParseError(

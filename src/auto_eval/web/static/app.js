@@ -1241,6 +1241,9 @@ createApp({
           { key: "total", label: "总分" },
           ...rubricDims.value.map((d) => ({ key: `rubric:${d}`, label: d, rubricDim: d })),
           ...(results.value.some(r => r.personalization) ? [
+            { key: "personalization_overall", label: "个性化综合评估" },
+            { key: "local_source_citation", label: "有据可依-本机来源" },
+            { key: "local_source_citation_reason", label: "理由_有据可依-本机来源", personal: "local_source_citation", reason: true },
             { key: "satisfaction", label: "个性化满足度", personal: "satisfaction" },
             { key: "satisfaction_reason", label: "理由_个性化满足度", personal: "satisfaction", reason: true },
             { key: "privacy", label: "隐私保护", personal: "privacy" },

@@ -177,13 +177,15 @@ class OperationPolicy(BaseModel):
 
     expected_result_rules: list[str] = Field(default_factory=list)
     personalization_rules: list[str] = Field(default_factory=list)
-    personalization_dimensions: dict[Literal["satisfaction", "privacy"], PersonalizationDimension] = Field(default_factory=dict)
+    personalization_dimensions: dict[Literal["satisfaction", "privacy", "local_source_citation"], PersonalizationDimension] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def validate_independent_dimensions(self):
         # 已冻结的旧快照没有结构化维度，也没有独立的预期规则。
-        if self.personalization_dimensions and (not self.personalization_rules or len(self.personalization_dimensions) != 2):
-            raise ValueError("请完整配置个性化规则及两个独立维度")
+        if self.personalization_dimensions and (
+            not self.personalization_rules or not {"satisfaction", "privacy"} <= self.personalization_dimensions.keys()
+        ):
+            raise ValueError("个性化评估至少需要共用规则、满足度与隐私保护维度")
         return self
 
     prior_knowledge: list[str] = Field(default_factory=list)

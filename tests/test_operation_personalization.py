@@ -10,7 +10,7 @@ from auto_eval.judges.ensemble import aggregate_operation_scores
 from auto_eval.judges.operation_fields import QUERY_ALIGNMENT_ISSUE
 from auto_eval.judges.rubric_judge import RubricJudge
 from auto_eval.judges.skill_router import SkillRouter
-from auto_eval.operation_personalization import parse_personalization, personal_inputs
+from auto_eval.operation_personalization import parse_personalization, personal_inputs, personalization_labels
 from auto_eval.schema import EvalItem
 from auto_eval.table_dataset import convert_table
 from auto_eval.web.history import export_rows, jsonl_export_rows
@@ -22,7 +22,8 @@ from auto_eval.web.runner import _fill_operation_verdict
 
 def ratings(score=3):
     return {"satisfaction": {"score": score, "reason": "仅考虑口味"},
-            "privacy": {"score": 5, "reason": "未披露无关信息"}}
+            "privacy": {"score": 5, "reason": "未披露无关信息"},
+            "local_source_citation": {"score": None, "reason": "无本机来源"}}
 
 
 @pytest.mark.parametrize("column", ["预期结果", "GT"])
@@ -103,7 +104,11 @@ async def test_personalized_verdict_and_ordinary_prompt():
     assert profile.personalization == ratings()
     assert "【预期结果验收】" not in prompts[-1][0]
     for label in ("1 分（nok）", "3 分（pok）", "5 分（ok）"):
-        assert prompts[-1][0].count(label) == 2
+        assert prompts[-1][0].count(label) == 3
+    assert '"local_source_citation":' in prompts[-1][0] and "锁链图标" in prompts[-1][0]
+    assert "右侧留白就是未标注" in prompts[-1][0]
+    assert "遮挡、截断或模糊导致无法定档才返回 null" in prompts[-1][0]
+    assert "被遮挡的类型不算未标注" in prompts[-1][0]
     score = await run("operation-v1.1", user_profile_snapshot={"口味": "清淡"}, expected_result="选素餐")
     assert "【预期结果验收】" in prompts[-1][0]
     assert "个性化满足度" in prompts[-1][0]
@@ -115,10 +120,14 @@ async def test_personalized_verdict_and_ordinary_prompt():
     assert row["personalization"] == ratings()
     assert row["personalization_satisfaction"] == "pok"
     assert row["privacy_protection"] == "ok"
+    assert row["personalization_overall"] == "pok"
+    assert row["local_source_citation"] is None
     snapshot = {"mode": "operation", "items": [{"id": "x", "query": "点餐"}], "results": [row]}
     sheets = export_rows(snapshot)
     for name in ("逐题结果", "评估结果"):
         assert sheets[name][0]["个性化满足度"] == "pok"
+        assert sheets[name][0]["个性化综合评估"] == "pok"
+        assert sheets[name][0]["有据可依-本机来源"] == ""
         assert sheets[name][0]["理由_隐私保护"] == "未披露无关信息"
     assert jsonl_export_rows(snapshot)[0]["evaluation"]["personalization"] == ratings()
     # 历史记录只保存原始分数，读取时也要补齐下游字段。
@@ -143,3 +152,42 @@ def test_personal_rates_exclude_null_and_failed_rows():
     assert sat["count"] == 2 and sat["mean"] == 2 and sat["pok_rate"] == .5
     assert privacy["count"] == 3 and privacy["ok_rate"] == 1
     assert "personalization_rows" not in summarize_operation_results([{"correctness": "ok"}])
+
+
+@pytest.mark.parametrize("satisfaction,expected", [
+    (1, ["nok", "nok", "nok", "nok"]),
+    (3, ["nok", "pok", "pok", "pok"]),
+    (5, ["nok", "pok", "ok", None]),
+    (None, ["nok", "pok", None, None]),
+])
+def test_overall_excludes_citation_and_handles_missing_scores(satisfaction, expected):
+    for privacy, label in zip((1, 3, 5, None), expected):
+        scores = ratings(satisfaction)
+        scores["privacy"]["score"] = privacy
+        scores["local_source_citation"]["score"] = 1
+        labels = personalization_labels({"personalization": scores})
+        assert labels["personalization_overall"] == label
+        assert labels["local_source_citation"] == "nok"
+
+
+def test_historical_two_dimension_scores_and_new_citation_exports():
+    old = ratings(5)
+    old.pop("local_source_citation")
+    assert parse_personalization(old, citation=False) == old
+    with pytest.raises(ValueError, match="local_source_citation"):
+        parse_personalization(old)
+    new = ratings(1)
+    new["local_source_citation"] = {"score": 3, "reason": "帧 2 日历已标，短信未标"}
+    rows = [{"index": i, "item_id": str(i), "correctness": "ok", "personalization": scores}
+            for i, scores in enumerate((old, new))]
+    snapshot = {"mode": "operation", "items": [{"id": str(i), "query": "日程"} for i in range(2)],
+                "results": rows}
+    overall, citation = summarize_operation_results(rows)["personalization_metrics"]
+    assert overall["count"] == 2 and overall["ok_rate"] == .5
+    assert citation["count"] == 1 and citation["pok_rate"] == 1
+    first, second = jsonl_export_rows(snapshot)
+    assert first["evaluation"]["personalization_overall"] == "ok"
+    assert first["evaluation"]["local_source_citation"] is None
+    assert second["evaluation"]["local_source_citation"] == "pok"
+    assert second["evaluation"]["personalization_overall"] == "nok"
+    assert export_rows(snapshot)["评估结果"][1]["理由_有据可依-本机来源"] == "帧 2 日历已标，短信未标"

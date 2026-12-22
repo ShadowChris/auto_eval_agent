@@ -1167,15 +1167,16 @@
           </tr></tbody>
         </table>
       </div>
-      <div v-if="operationStatistics.personalization_rows?.length" class="table-scroll">
+      <div v-if="operationStatistics.personalization_metrics?.length" class="table-scroll">
         <table>
-          <thead><tr><th>独立维度</th><th>有效数</th><th>均分</th><th>OK</th><th>POK</th><th>NOK</th></tr></thead>
-          <tbody><tr v-for="row in operationStatistics.personalization_rows" :key="row.dimension">
-            <td>{{ row.dimension }}</td><td>{{ row.count }}</td><td>{{ row.mean ?? '—' }}</td>
+          <thead><tr><th>个性化指标</th><th>有效数</th><th>OK</th><th>POK</th><th>NOK</th></tr></thead>
+          <tbody><tr v-for="row in operationStatistics.personalization_metrics" :key="row.dimension">
+            <td>{{ row.dimension }}</td><td>{{ row.count }}</td>
             <td v-for="key in ['ok_rate','pok_rate','nok_rate']" :key="key">{{ row[key]==null ? '—' : (row[key]*100).toFixed(2)+'%' }}</td>
           </tr></tbody>
         </table>
       </div>
+      <p v-if="operationStatistics.personalization_metrics?.length" class="hint">综合评估仅看满足度和隐私保护，优先取 NOK，其次 POK，两项均为 OK 才算 OK；其余不评分。各指标按自身有效数统计。</p>
       <p class="operation-statistics-conclusion"><strong>结论：</strong>{{ operationStatistics.conclusion }}</p>
       <p class="hint operation-statistics-note">口径：OK/NOK 率及问题类型占比以 OK+NOK 为分母；no_support 不计入效果统计。Correctness 与复核类别占比以全部有效评估 Case 为分母。</p>
       </details>
