@@ -12,6 +12,7 @@ from auto_eval.web.tasks import Task
 
 @pytest.fixture(autouse=True)
 def _default_single_eval_concurrency(monkeypatch, tmp_path):
+    monkeypatch.setattr(server, "RUNS_DIR", tmp_path)
     monkeypatch.delenv("AUTO_EVAL_SINGLE_CONCURRENCY", raising=False)
     provider_store = LLMProviderStore(tmp_path / "web_settings")
     monkeypatch.setattr(server, "_llm_provider_store", lambda: provider_store)

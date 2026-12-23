@@ -46,6 +46,7 @@ def run_actions_script(assertions: str) -> None:
     };
     const loadHistoryTask = async () => {}, loadHistory = () => {};
     const requestRateLimitPayload = () => ({max_requests:9,window_seconds:1});
+    const batchValidationError = () => "", requestRateLimitValidationError = () => "";
     const providerApiErrorText = () => 'failure';
     """ + modes + counters + unfinished + version_options + functions + selection + "\n(async () => {\n" + assertions + "\n})().catch(error => {console.error(error);process.exit(1);});"
     subprocess.run([node, "-e", script], check=True, capture_output=True, text=True)

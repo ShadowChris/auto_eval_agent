@@ -786,12 +786,6 @@
       </div>
       <p v-if="searchProviderMessage" class="provider-message" role="status" :class="{err:searchProviderError,ok:!searchProviderError}">{{ searchProviderMessage }}</p>
     </template>
-    <div class="row">
-      <span class="lbl">整体任务并发：</span>
-      <input aria-label="整体任务并发" type="number" min="1" max="64" v-model.number="concurrency" style="width:70px" :title="mode === 'operation' ? '任务类批跑同时评估的题数上限。抽帧并发和待评估容量自动计算。' : null">
-      <span v-if="isVideoMode" class="hint">（当前批次同时处理的题目上限，包含视频下载、抽帧、阶段排队和模型评估）</span>
-      <span v-else class="hint">（当前批次同时评估的题目上限）</span>
-    </div>
     <div v-if="['operation', 'operation_multi_group'].includes(mode) && submitMode!=='append'" class="row">
       <label>执行模式：<select aria-label="执行模式" v-model="executionMode" :disabled="running">
         <option value="full">全流程（有效帧自动复用）</option>
@@ -834,6 +828,18 @@
       <p class="hint">服务级共享上限，保存后影响所有正在运行和后续批跑的阶段准入。抽帧填 0 使用每进程 12 槽的默认保护上限。模型评估填 0 沿用批次并发和供应商限速，按题计数。</p>
       <p v-if="pipelineMessage" class="provider-message" :class="{err:pipelineError,ok:!pipelineError}" role="status">{{ pipelineMessage }}</p>
     </div>
+    <div :class="{'batch-params':isOperationBatch}">
+    <div class="row batch-params-heading" v-if="isOperationBatch && batchDefaults">
+      <strong>批跑参数</strong>
+      <span class="hint">临时调整无需保存，保存后所有用户共享默认值</span>
+      <button type="button" @click="restoreBatchDefaults" :disabled="batchSaving">恢复默认</button>
+      <button type="button" class="primary" @click="saveBatchDefaults" :disabled="batchSaving">{{ batchSaving ? '保存中…' : '保存为默认' }}</button>
+    </div>
+    <div class="row">
+      <span class="lbl">整体任务并发：</span>
+      <input aria-label="整体任务并发" type="number" min="1" max="64" v-model.number="concurrency" style="width:76px">
+      <span class="hint">当前批次同时处理的题目上限{{ isVideoMode ? '，包含视频下载、抽帧、阶段排队和模型评估' : '' }}</span>
+    </div>
     <div class="row">
       <span class="lbl">模型请求限速：</span>
       <span>每</span>
@@ -847,6 +853,11 @@
       <span class="lbl">单题超时：</span>
       <input type="number" min="30" max="3600" step="30" v-model.number="evalTimeout" style="width:90px">
       <span class="hint">秒；复杂题/多裁判建议 300–900，防止真正卡死。</span>
+    </div>
+    <div class="row batch-default-summary" v-if="isOperationBatch && batchDefaults">
+      <span class="hint">服务默认：并发 {{ batchDefaults.defaults.concurrency }} · 每 {{ batchDefaults.defaults.request_rate_limit.window_seconds }} 秒 {{ batchDefaults.defaults.request_rate_limit.max_requests }} 次 · 超时 {{ batchDefaults.defaults.eval_timeout_s }} 秒</span>
+      <span v-if="batchMessage" role="status">{{ batchMessage }}</span>
+    </div>
     </div>
   </section>
 

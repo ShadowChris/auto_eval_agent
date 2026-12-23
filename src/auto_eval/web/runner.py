@@ -332,6 +332,7 @@ async def run_rerun(
         "base_status": base_status,
         "started_at": started_at,
         "judge_backend": dict(pending_attempt.get("judge_backend") or {}),
+        **{key: pending_attempt[key] for key in ("concurrency", "eval_timeout_s") if key in pending_attempt},
         **({"search_backend": pending_attempt["search_backend"]} if "search_backend" in pending_attempt else {}),
         "request_rate_limit": dict(
             pending_attempt.get("request_rate_limit") or {}
@@ -705,13 +706,14 @@ async def _run(
             visual_judge = RichContentJudge(visual_client, rich_profile, prompt_variant="rich_content_quality")
     scale = cfg.rubrics[0].scale if cfg.rubrics else 5
     indices = active_item_indices(task.items) if item_indices is None else list(item_indices)
-    concurrency = int(task.options.get("concurrency", _default_task_concurrency(task)))
+    run_options = {**task.options, **(rerun or {})}
+    concurrency = int(run_options.get("concurrency", _default_task_concurrency(task)))
     # Single-item API submissions already share a task-level semaphore across calls.
     batch = OperationBatch(concurrency, len(indices)) if (
         indices and task.mode == "operation" and task.single_api_semaphore is None
     ) else None
     sem = asyncio.Semaphore(concurrency)
-    eval_timeout = float(task.options.get("eval_timeout_s") or task.options.get("eval_timeout") or 300.0)
+    eval_timeout = float(run_options.get("eval_timeout_s") or run_options.get("eval_timeout") or 300.0)
 
     online_runner = None
     if task.mode == "online":

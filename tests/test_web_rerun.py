@@ -259,6 +259,7 @@ async def test_rerun_api_validates_indices_and_starts_one_parent_execution(monke
             task.id,
             RerunReq(
                 item_indices=[1, 1],
+                concurrency=3, eval_timeout_s=180,
                 judge_backend={
                     "provider_id": "new-provider",
                     "model": "new-model",
@@ -267,6 +268,9 @@ async def test_rerun_api_validates_indices_and_starts_one_parent_execution(monke
         )
         assert response["item_indices"] == [1]
         assert response["judge_backend"]["provider_id"] == "new-provider"
+        assert task.active_rerun["concurrency"] == 3
+        assert task.active_rerun["eval_timeout_s"] == 180
+        assert task.options["concurrency"] == 8 and "eval_timeout_s" not in task.options
         assert task.status == "rerunning"
         await started.wait()
 

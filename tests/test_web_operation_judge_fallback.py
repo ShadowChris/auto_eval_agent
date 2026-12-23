@@ -26,7 +26,8 @@ def _config() -> AppConfig:
     )
 
 
-def test_operation_api_defaults_to_terminal_user_judge() -> None:
+def test_operation_api_defaults_to_terminal_user_judge(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(server, "RUNS_DIR", tmp_path)
     options = server._with_operation_eval_persona(_config(), "operation", {})
 
     assert options["judges"] == ["judge_2"]
