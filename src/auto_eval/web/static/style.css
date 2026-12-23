@@ -866,6 +866,11 @@ button.query-detail-link:hover:not(:disabled) { background: transparent; text-de
   border: solid #64748b; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg);
 }
 .query-detail-link[aria-expanded=true]::before { transform: rotate(45deg); top: 6px; }
+.batch-params { margin-top: 14px; padding: 14px 16px; border: 1px solid #cbdaf0; border-radius: 8px; background: #f8faff; }
+.batch-params .batch-params-heading { margin: 0 0 14px; color: #1e3a8a; }
+.batch-params-heading .hint { margin-right: auto; }
+.batch-params .lbl { min-width: 106px; }
+.batch-default-summary { padding-top: 10px; border-top: 1px solid #dbe3ef; }
 .detail-viewer { border: 0; color: #1f2937; box-shadow: 0 8px 40px #0f172a26; }
 .detail-viewer::backdrop { background: #0f172a66; }
 .result-table-wrap { container-type: inline-size; }

@@ -98,6 +98,7 @@ from .operation_groups import align_operation_groups
 from .comparison_uploads import ComparisonUploadStore
 from .frame_preview import create_frame_preview_router
 from .pipeline_config import current_pipeline_config, save_pipeline_config
+from . import batch_defaults
 from .operation_runs import EXECUTION_MODES, fork_items, frame_algorithm_versions, validate_conversation_snapshot
 from .operation_versions import (
     DEFAULT_KEYFRAME_VERSION,
@@ -131,7 +132,6 @@ from .runner import (
     run_single_api_item,
 )
 from .tasks import (
-    DEFAULT_OPERATION_CONCURRENCY,
     get_live_task,
     get_task,
     new_task,
@@ -276,6 +276,8 @@ class OperationComparisonAnalyzeReq(BaseModel):
 
 class RerunReq(BaseModel):
     item_indices: list[int]
+    concurrency: int | None = Field(None, strict=True, ge=1, le=64)
+    eval_timeout_s: int | None = Field(None, strict=True, ge=30, le=3600)
     judge_backend: dict | None = None
     request_rate_limit: dict | None = None
     search_provider_id: str | None = None
@@ -565,12 +567,9 @@ def _with_operation_eval_persona(app_cfg, mode: Mode, options: dict) -> dict:
         normalized["judges"] = [] if execution_mode == "extract_only" else [_terminal_user_judge_name(app_cfg)]
         if execution_mode == "extract_only":
             normalized.pop("evaluation_snapshot", None)
-        normalized.setdefault("concurrency", DEFAULT_OPERATION_CONCURRENCY)
-        normalized.setdefault("request_rate_limit", {
-            "max_requests": 9,
-            "window_seconds": 1.0,
-            "strategy": "smooth",
-        })
+        normalized = batch_defaults.apply_defaults(
+            normalized, batch_defaults.read_defaults(RUNS_DIR) or batch_defaults.BUILTIN,
+        )
     return normalized
 
 
@@ -991,13 +990,14 @@ def _single_item_evaluation_status(task, item_index: int) -> str:
 
 def _single_eval_concurrency() -> int:
     """读取单题接口的数据集并发上限，非法值回退为任务类默认值。"""
+    defaults = batch_defaults.read_defaults(RUNS_DIR) or batch_defaults.BUILTIN
     try:
         value = int(os.getenv(
             "AUTO_EVAL_SINGLE_CONCURRENCY",
-            str(DEFAULT_OPERATION_CONCURRENCY),
+            str(defaults.concurrency),
         ))
     except (TypeError, ValueError):
-        value = DEFAULT_OPERATION_CONCURRENCY
+        value = defaults.concurrency
     return max(1, min(value, 100))
 
 
@@ -1025,7 +1025,23 @@ def api_config():
         "rubrics": [d.name for d in c.rubrics],
         "scale": c.rubrics[0].scale if c.rubrics else 5,
         "operation_pipeline": asdict(current_pipeline_config()),
+        "operation_batch": api_batch_defaults(),
     }
+
+
+@app.get("/api/operation/batch-defaults")
+def api_batch_defaults() -> dict:
+    saved = batch_defaults.read_defaults(RUNS_DIR)
+    return {"defaults": (saved or batch_defaults.BUILTIN).model_dump(), "saved": saved is not None}
+
+
+@app.put("/api/operation/batch-defaults")
+def api_save_batch_defaults(req: batch_defaults.BatchDefaults) -> dict:
+    try:
+        batch_defaults.save_defaults(RUNS_DIR, req)
+    except OSError as exc:
+        raise HTTPException(500, "批跑默认参数保存失败，请检查服务端目录权限") from exc
+    return {"defaults": req.model_dump(), "saved": True}
 
 
 @app.get("/api/operation/pipeline-config")
@@ -1894,7 +1910,9 @@ async def api_eval_single(req: SingleEvalReq):
             raise HTTPException(422, str(exc)) from exc
     if task is None:
         try:
+            saved_batch = batch_defaults.read_defaults(RUNS_DIR)
             options = pin_operation_versions({
+                **(saved_batch.model_dump() if saved_batch else {}),
                 "judges": [judge_name], "concurrency": single_concurrency, "submission_source": "single_api",
             })
             validate_conversation_snapshot([item], options)
@@ -3147,6 +3165,10 @@ async def api_eval_rerun(task_id: str, req: RerunReq):
         raise HTTPException(409, f"已排除题目不能重跑：{excluded[:10]}")
 
     rerun_options = dict(task.options)
+    if task.mode == "operation":
+        for key in ("concurrency", "eval_timeout_s"):
+            if getattr(req, key) is not None:
+                rerun_options[key] = getattr(req, key)
     # 新前端会显式提交当前选择；旧客户端未提交时继续沿用原任务配置。
     if "judge_backend" in req.model_fields_set:
         if req.judge_backend:
@@ -3185,6 +3207,8 @@ async def api_eval_rerun(task_id: str, req: RerunReq):
         "base_status": base_status,
         "started_at": datetime.now().timestamp(),
         "judge_backend": rerun_backend,
+        **{key: normalized_rerun_options[key] for key in ("concurrency", "eval_timeout_s")
+           if key in normalized_rerun_options},
         **({"search_backend": normalized_rerun_options["search_backend"]}
            if "search_backend" in normalized_rerun_options else {}),
         "request_rate_limit": dict(

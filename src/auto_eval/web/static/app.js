@@ -276,7 +276,56 @@ createApp({
     const rateLimitRequests = ref(9);
     const rateLimitWindowSeconds = ref(1);
     const evalTimeout = ref(300);
+    const batchDefaults = ref(null);
+    const batchSaving = ref(false);
+    const batchMessage = ref("");
     const isOperationBatch = computed(() => ["operation", "operation_multi_group"].includes(mode.value));
+    // 任务类持久化设置不应透传给垂域问答和事实性校验。
+    let otherBatchValues = {};
+    watch(isOperationBatch, active => {
+      if (active) {
+        otherBatchValues = { concurrency: concurrency.value, eval_timeout_s: evalTimeout.value,
+          request_rate_limit: requestRateLimitPayload() };
+        restoreBatchDefaults();
+      } else {
+        applyBatchValues(otherBatchValues);
+      }
+    }, { flush: "sync" });
+    function applyBatchValues(options) {
+      concurrency.value = Number(options.concurrency ?? 35);
+      evalTimeout.value = Number(options.eval_timeout_s ?? options.eval_timeout ?? 300);
+      rateLimitRequests.value = Number(options.request_rate_limit?.max_requests ?? 9);
+      rateLimitWindowSeconds.value = Number(options.request_rate_limit?.window_seconds ?? 1);
+      batchMessage.value = "";
+    }
+    function restoreBatchDefaults() {
+      if (batchDefaults.value) applyBatchValues(batchDefaults.value.defaults);
+    }
+    function batchValidationError() {
+      if (!isOperationBatch.value) return "";
+      if (!Number.isInteger(concurrency.value) || concurrency.value < 1 || concurrency.value > 64)
+        return "整体任务并发必须是 1–64 的整数。";
+      if (!Number.isInteger(evalTimeout.value) || evalTimeout.value < 30 || evalTimeout.value > 3600)
+        return "单题超时必须是 30–3600 的整数秒。";
+      return "";
+    }
+    async function saveBatchDefaults() {
+      const rate = requestRateLimitPayload();
+      batchMessage.value = batchValidationError() || requestRateLimitValidationError(rate);
+      if (batchMessage.value || batchSaving.value) return;
+      batchSaving.value = true;
+      try {
+        const response = await fetch("/api/operation/batch-defaults", {
+          method: "PUT", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ concurrency: concurrency.value, eval_timeout_s: evalTimeout.value, request_rate_limit: rate }),
+        });
+        const body = await response.json();
+        if (!response.ok) throw new Error(providerApiErrorText(body));
+        batchDefaults.value = body;
+        batchMessage.value = "已保存为服务默认值，不影响运行中的任务。";
+      } catch (e) { batchMessage.value = "保存失败：" + e.message; }
+      finally { batchSaving.value = false; }
+    }
     const running = ref(false);
     const progress = ref(0);
     const total = ref(0);
@@ -455,13 +504,14 @@ createApp({
     function onProviderChange() {
       const provider = selectedProvider.value;
       selectedProviderModel.value = provider?.default_model || provider?.models?.[0] || "";
+      if (isOperationBatch.value && batchDefaults.value?.saved) return;
       rateLimitRequests.value = Number(provider?.rate_limit_requests || 9);
       rateLimitWindowSeconds.value = Number(provider?.rate_limit_window_s || 1);
     }
 
     function requestRateLimitPayload() {
       return {
-        max_requests: Math.trunc(Number(rateLimitRequests.value)),
+        max_requests: Number(rateLimitRequests.value),
         window_seconds: Number(rateLimitWindowSeconds.value),
         strategy: "smooth",
       };
@@ -1702,6 +1752,7 @@ createApp({
 
     function resetEvaluationView() {
       disconnectSSE();
+      if (taskId.value && isOperationBatch.value && submitMode.value !== "append") restoreBatchDefaults();
       taskId.value = "";
       loadedTaskOptions.value = {};
       versionPanelOpen.value = false;
@@ -2339,7 +2390,7 @@ createApp({
     async function submit(appendConfirmed = false, automaticPreview = false) {
       runError.value = "";
       const requestRateLimit = requestRateLimitPayload();
-      const requestRateLimitError = requestRateLimitValidationError(requestRateLimit);
+      const requestRateLimitError = batchValidationError() || requestRateLimitValidationError(requestRateLimit);
       if (requestRateLimitError) {
         runError.value = requestRateLimitError;
         return;
@@ -4016,9 +4067,11 @@ createApp({
         const judgeBackend = options.judge_backend || {};
         selectedProviderId.value = judgeBackend.provider_id || "";
         selectedProviderModel.value = judgeBackend.model || "";
-        const requestRateLimit = options.request_rate_limit || {};
-        rateLimitRequests.value = Number(requestRateLimit.max_requests || 9);
-        rateLimitWindowSeconds.value = Number(requestRateLimit.window_seconds || 1);
+        if (isOperationBatch.value) applyBatchValues(options);
+        else {
+          rateLimitRequests.value = Number(options.request_rate_limit?.max_requests || 9);
+          rateLimitWindowSeconds.value = Number(options.request_rate_limit?.window_seconds || 1);
+        }
         if (mode.value === "operation" && !isMultiGroupMode.value) {
           await loadDatasetMaintenance(false);
         } else {
@@ -4059,6 +4112,8 @@ createApp({
         alert("请先选择本次评估使用的模型"); return;
       }
       const method = versionModes.find(option => option.value === nextMode);
+      const invalid = batchValidationError() || requestRateLimitValidationError(requestRateLimitPayload());
+      if (invalid) { alert(invalid); return; }
       if (!confirm(`确认创建独立的新任务？\n执行方式：${method?.label || nextMode}\n题目范围：${count} 条\n原任务的输入、抽帧和结果均保持不变。`)) return;
       versionBusy.value = true;
       try {
@@ -4247,7 +4302,7 @@ createApp({
         return;
       }
       const requestRateLimit = requestRateLimitPayload();
-      const requestRateLimitError = requestRateLimitValidationError(requestRateLimit);
+      const requestRateLimitError = batchValidationError() || requestRateLimitValidationError(requestRateLimit);
       if (requestRateLimitError) {
         alert(requestRateLimitError);
         return;
@@ -4274,6 +4329,7 @@ createApp({
           body: JSON.stringify({
             item_indices: indices,
             judge_backend: rerunBackend,
+            ...(isOperationBatch.value ? { concurrency: concurrency.value, eval_timeout_s: evalTimeout.value } : {}),
             request_rate_limit: requestRateLimit,
             ...(hasSearchSettings.value ? { search_provider_id: selectedSearchProviderId.value } : {}),
           }),
@@ -4622,8 +4678,10 @@ createApp({
         await loadProviders();
         selectedProviderId.value = data.provider.id;
         selectedProviderModel.value = data.provider.default_model || data.provider.models?.[0] || "";
-        rateLimitRequests.value = Number(data.provider.rate_limit_requests || 9);
-        rateLimitWindowSeconds.value = Number(data.provider.rate_limit_window_s || 1);
+        if (!(isOperationBatch.value && batchDefaults.value?.saved)) {
+          rateLimitRequests.value = Number(data.provider.rate_limit_requests || 9);
+          rateLimitWindowSeconds.value = Number(data.provider.rate_limit_window_s || 1);
+        }
         providerForm.value = emptyProviderForm();
         providerError.value = false;
         providerMessage.value = "模型服务已保存。";
@@ -4851,6 +4909,8 @@ createApp({
       judges.value = d.judges;
       models.value = d.models;
       if (d.operation_pipeline) applyPipelineSnapshot(d.operation_pipeline);
+      batchDefaults.value = d.operation_batch;
+      if (isOperationBatch.value && !taskId.value) restoreBatchDefaults();
       selectedJudges.value = defaultJudgeSelection(mode.value);
       selectedModel.value = d.models[0] || "";
       await Promise.all([loadProviders(true), loadOperationVersions()]);
@@ -4880,7 +4940,7 @@ createApp({
       moveSearchProvider,
       editSearchProvider, saveSearchProvider, deleteSearchProvider, testSearchProvider, testSearchProviderDraft,
       concurrency, rateLimitRequests, rateLimitWindowSeconds, evalTimeout,
-      isOperationBatch,
+      batchDefaults, batchSaving, batchMessage, saveBatchDefaults, restoreBatchDefaults, isOperationBatch,
       executionMode, versionBusy, versionName, versionScope, versionPanelOpen, versionMode,
       operationVersions, selectedKeyframeVersion, selectedStandardVersion, forkKeyframeVersion, forkStandardVersion,
       operationVersionLabel, operationVersionLabelById, defaultOperationVersionLabel, historyKeyframeVersionLabel,
