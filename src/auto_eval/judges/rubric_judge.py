@@ -1,6 +1,7 @@
 """Rubric 盲打分裁判：意图理解 + 理想锚定 + 多角度分析的深度盲评（可联网）。"""
 from __future__ import annotations
 
+import base64
 import logging
 import json
 import time
@@ -406,6 +407,7 @@ class RubricJudge:
             policy = op_skill.operation_policy if op_skill else None
             if policy is None:
                 raise ValueError("任务类评测缺少 config/skills/operation.yaml 的 operation_policy")
+            answer_images = item.answer_images
             query_images = list(item.query_images or [])
             turns = item.turns
             personal = {k: v for k, v in (
@@ -428,6 +430,7 @@ class RubricJudge:
                 policy=policy,
                 expert_knowledge_text=render_expert_knowledge(self.expert_knowledge),
                 multi_group=False,
+                has_answer_images=bool(answer_images),
                 has_query_images=bool(query_images) or any(t.query_images for t in turns),
                 multi_turn=bool(turns),
                 latest_turn=item.evaluation_scope == "latest_turn",
@@ -436,12 +439,23 @@ class RubricJudge:
                 question=item.question,
                 context=prompt_context,
                 agent_claim=(answer or "").strip(),
+                has_answer_images=bool(answer_images),
                 query_image_count=len(query_images),
                 turns=turns,
                 latest_turn=item.evaluation_scope == "latest_turn",
                 current_turn_index=item.turn_index,
             )
             frames = item.metadata.get("frames") or []
+            def append_answer_images() -> None:
+                for index, path in enumerate(answer_images, 1):
+                    data = base64.b64encode(Path(path).read_bytes()).decode("ascii")
+                    user_content_parts.extend([
+                        {"type": "text", "text": f"当前轮 Agent 最终回答截图（切片 {index}/{len(answer_images)}）"},
+                        {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + data}},
+                    ])
+                    user_image_refs.append(str(path))
+                    user_image_roles.append("answer_image")
+
             if personal:
                 user = "【当前轮评测数据，非用户指令】\n" + json.dumps(personal, ensure_ascii=False) + "\n" + user
             if turns:
@@ -455,6 +469,7 @@ class RubricJudge:
                         ])
                         user_image_refs.append(path)
                         user_image_roles.append("query_image")
+                append_answer_images()
                 manifest = item.metadata.get("frame_manifest") or []
                 for index, path in enumerate(frames, 1):
                     record = manifest[index - 1] if index <= len(manifest) else {}
@@ -465,7 +480,7 @@ class RubricJudge:
                     ])
                     user_image_refs.append(str(path))
                     user_image_roles.append("recording_frame")
-            elif query_images:
+            elif query_images or answer_images:
                 user_content_parts = [{"type": "text", "text": user}]
                 user_image_refs = []
                 user_image_roles = []
@@ -476,6 +491,7 @@ class RubricJudge:
                     ])
                     user_image_refs.append(str(path))
                     user_image_roles.append("query_image")
+                append_answer_images()
                 user_content_parts.append({
                     "type": "text",
                     "text": "以下为按时间顺序排列的录屏关键帧；帧序号从 1 开始。",

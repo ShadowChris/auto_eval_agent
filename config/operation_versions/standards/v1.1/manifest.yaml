@@ -2,8 +2,9 @@ id: operation-v1.1
 name: v1.1
 updated_at: 2026-12-22
 previous: operation-v1.0
-policy_hash: d9a6c3994a0c24a5168161522ab97b19864d0fb1c3dd91200333cf37eff9a7e6
+policy_hash: 045556a839a0a634d2d4a2d35b3d23ab432f0465bda2ce639f47f8e7edf9817a
 changes:
+  - 可选回答长图用于验收最终交付和引用标记，可补充核验用户原话，不替代录屏操作证据。
   - 新增有据可依-本机来源评分，满足度与隐私保护合成个性化综合评估。
   - 预期结果独立验收，仅用户画像启用个性化评分，按 1、3、5 分档展示。
   - 新增可选用户画像和预期结果，独立评价个性化满足度与隐私保护。

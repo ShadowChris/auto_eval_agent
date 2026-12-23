@@ -20,6 +20,8 @@ from pathlib import Path
 
 from ..analysis.operation_statistics import summarize_operation_results
 from ..paths import RUNS_DIR
+from ..query_images import answer_image_fields
+from .answer_images import prepare_answer_image
 from ..config import AppConfig
 from ..dataset import to_prompt
 from ..judges import (
@@ -166,6 +168,7 @@ def _to_evalitem(item: dict, idx: int, *, operation: bool = False) -> EvalItem:
         category=item.get("category", "default"),
         trace=item.get("trace"),
         media=item.get("media") or [],
+        answer_images=(item.get("_answer_image") or {}).get("tiles", []) if operation else [],
         query_images=item.get("query_images") or [],
         turns=item.get("turns") or [],
         evaluation_scope=item.get("evaluation_scope") or ("conversation" if item.get("turns") else "single"),
@@ -792,6 +795,7 @@ async def _run(
                 )
                 last_error = None
                 res = None
+                image_warnings = []
                 preparation_failure_stage = None
                 if task.mode == "operation" and item_dict.get("input_error"):
                     last_error = ValueError(item_dict["input_error"])
@@ -1079,6 +1083,18 @@ async def _run(
                     except Exception as exc:
                         last_error = exc
                         preparation_failure_stage = "frame_archive"
+                if last_error is None and task.mode == "operation" and not extract_only:
+                    for number, row in enumerate(frame_items(item_dict), 1):
+                        row.pop("_answer_image", None)
+                        if not answer_image_fields(row) or row.get("prepare_error"):
+                            continue
+                        policy = (snapshot or {}).get("operation_skill", {}).get("operation_policy") or {}
+                        if snapshot and not policy.get("answer_image_rules"):
+                            warnings = ["当前评估标准不支持回答长图，已忽略"]
+                        else:
+                            warnings = await asyncio.to_thread(prepare_answer_image, row, runs_dir=RUNS_DIR)
+                        prefix = f"第 {number} 组：" if item_dict.get("group_variants") else ""
+                        image_warnings.extend(prefix + warning for warning in warnings)
                 if last_error is None and extract_only:
                     rows = frame_items(item_dict)
                     failures = [row.get("prepare_error") for row in rows if row.get("prepare_error")]
@@ -1223,8 +1239,8 @@ async def _run(
                 for field in ("case_id", "conversation_id", "turn_index", "turn_count", "evaluation_scope"):
                     if field in item_dict:
                         res[field] = item_dict[field]
-            if item_dict.get("input_warnings"):
-                res["input_warnings"] = list(item_dict["input_warnings"])
+            if item_dict.get("input_warnings") or image_warnings:
+                res["input_warnings"] = list(item_dict.get("input_warnings") or []) + image_warnings
             if "session_group" in item_dict:
                 res["session_group"] = item_dict["session_group"]
             if query_images:
@@ -1490,7 +1506,7 @@ async def _eval_operation_groups(
         requested_strategy.startswith("multi_group") and len(evaluable) >= 2
         and not any(
             ((variant.get("item") or {}).get("query_images") or (variant.get("item") or {}).get("turns")
-             or personal_inputs(variant.get("item") or {}))
+             or (variant.get("item") or {}).get("_answer_image") or personal_inputs(variant.get("item") or {}))
             for variant in evaluable
         )
     )

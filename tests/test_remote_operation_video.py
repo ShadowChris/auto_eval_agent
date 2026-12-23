@@ -298,6 +298,22 @@ def test_remote_export_redirects_while_local_export_is_preserved(tmp_path, monke
         assert response.status_code == 307
         assert response.headers["location"] == url
         assert client.get("/api/eval/test/items/1/export?format=video").content == b"video"
+        preview = client.get("/api/eval/test/items/1/export?format=video_preview")
+        assert preview.headers["content-disposition"].startswith("inline")
+        assert preview.content == b"video"
+        paths = []
+
+        def fake_download(source, directory):
+            assert source == url
+            file = directory / "video.mp4"
+            paths.append(file)
+            file.write_bytes(b"remote video")
+            return file
+
+        monkeypatch.setattr(server, "download_remote_video", fake_download)
+        download = client.get("/api/eval/test/items/0/export?format=video_download")
+        assert download.headers["content-disposition"].startswith("attachment")
+        assert download.content == b"remote video" and not paths[0].exists()
     assert history._project_relative_path(url) == ""
 
 

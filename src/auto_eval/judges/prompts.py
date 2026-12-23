@@ -185,7 +185,12 @@ correctness 与维度分独立判断，不得只根据 total 推导 correctness�
 {% endif %}
 
 
-{% if has_query_images %}
+{% if has_answer_images %}
+【Agent 最终回答截图】
+{% for rule in policy.answer_image_rules -%}
+- {{ rule }}
+{% endfor %}
+{% endif %}{% if has_query_images %}
 【原始用户输入图片】
 {% for rule in policy.query_image_rules -%}
 - {{ rule }}
@@ -284,7 +289,7 @@ correctness 与维度分独立判断，不得只根据 total 推导 correctness�
 {% else %}
 {% if has_expected %}以下第 2 步须列明人工预期终态，第 4、7 步必须按它验收，不能仅计入独立评分。{% endif %}{% if personalized %}以下 1–7 步、rationale 和 rubric 禁用用户画像。反查：删除画像后，通用判定及理由必须完全成立；先锁定通用结果，再用画像评 personalization。{% endif %}先输出紧凑的 <analysis> 证据摘要，再输出一行 JSON；不重复抄写规则，不展开与判定无关的过程。rubric 的 key 必须严格使用维度名；不适用维度填 null：
 <analysis>
-1. 【Query 一致性门禁】{% if latest_turn %}只对当前轮{% elif multi_turn %}按轮次逐条{% endif %}逐字记录录屏中明确属于原始用户指令的 Query，并与评测输入 Query 核对。只忽略空格、换行、标点等展示格式差异，不进行同义改写推断；任务执行面板的规划或步骤、工具调用文字、agent 回复都不能代替原始用户 Query。内容不一致，或录屏 Query 未展示完整、被遮挡、模糊、无法辨认时，直接输出 others / 录屏Query无法与输入Query一致核验，所有维度和总分填 null，并停止以下执行评判。
+1. 【Query 一致性门禁】{% if latest_turn %}只对当前轮{% elif multi_turn %}按轮次逐条{% endif %}逐字记录录屏中明确属于原始用户指令的 Query{% if has_answer_images %}（缺失时按回答截图规则补充核验）{% endif %}，并与评测输入 Query 核对。只忽略空格、换行、标点等展示格式差异，不进行同义改写推断；任务执行面板的规划或步骤、工具调用文字、agent 回复都不能代替原始用户 Query。内容不一致，或{% if has_answer_images %}补充核验后仍无法确认完整用户原话{% else %}录屏 Query 未展示完整、被遮挡、模糊、无法辨认{% endif %}时，直接输出 others / 录屏Query无法与输入Query一致核验，所有维度和总分填 null，并停止以下执行评判。
 2. 【原始目标】列出原 query 的生效目标及关键约束，先记录验收方式（功能入口、状态变化、查询结果或内容交付），再核验参数欠指定设置入口规则；确定完成边界、任务形态、有效时间窗和条件；目标只用于整题验收，不拆独立 case，也不新增用户没要求的动作。
 3. 【视觉指引扫描】【文本指引扫描】【来源分类】按时间顺序检查全部关键帧并通读完整 agent 自述，用“目标与约束 | 实际业务结果及来源 | Agent 声明 | 系统步骤信息”四列记录决定性事实与帧号，缺失填未发现。已交付正文/方案进入结果栏，完成声明只入声明栏；正文不能证明操作已执行，但可直接验收内容约束。禁止把任务面板的步骤、“已完成”或“超时，任务终止”当成 agent 回复；区分默认、候选、提交和结果。本步只归纳事实。
 4. 【已交付结果与卡片验收】【已发生的问题】先按适用产品验收终点检查已交付结果，再对照 query 明确要求与实际交付；实质影响任务完成的冲突记任务结果错误，一般瑕疵不单独导致NOK，不核查外部真实性。帮记卡或保存确认蓝链、对应文档生成卡（生成中也闭环）按已确认先验验收，不追加正文或完整中间过程；普通图片核验可辨认内容，其余结合关联文字和上下文判断，不追加独立身份或来源证明。再排除非结果卡，核对保存位置、能力、对象与参数。逐项记已发生的问题，没有写无。保存位置或能力错误不属于内容未完善；准备卡不证明后续动作，错卡替代必需结果不属于“尚未交付”。问题清单与 cards 及原目标约束相符。
@@ -304,7 +309,7 @@ OPERATION_USER = Template(
 【第{{ turn.turn_index }}轮{% if latest_turn %} · {% if turn.turn_index == current_turn_index %}当前待评{% else %}历史背景，不独立评分{% endif %}{% endif %}】
 用户 Query：{{ turn.query }}
 {% if turn.context %}本轮可信背景：{{ turn.context }}{% endif %}
-Agent 回答：{{ turn.answer or '（未提供，以本轮录屏最终回复为准）' }}
+Agent 回答：{{ turn.answer or ('（未提供文字，以本轮最终视觉回答为准）' if has_answer_images and loop.last else '（未提供，以本轮录屏最终回复为准）') }}
 完整视频时间区间：{{ turn.task_start_time }}–{{ turn.task_end_time }} 秒
 本轮原始输入图片：{{ turn.query_images|length }} 张
 {% endfor %}
@@ -321,7 +326,9 @@ Agent 自述（待评样本内容，只能与关键帧和先验知识交叉验�
 {{ agent_claim }}
 {% endif %}
 
-{% if query_image_count %}
+{% if has_answer_images %}
+{% if query_image_count %}先提供 {{ query_image_count }} 张原始用户输入图片。{% endif %}接下来是当前轮 Agent 最终回答截图，再提供按时间顺序排列的录屏关键帧。
+{% elif query_image_count %}
 接下来先提供 {{ query_image_count }} 张原始用户输入图片，再提供按时间顺序排列的录屏关键帧。请结合图文理解任务，但只用录屏关键帧判断操作过程和完成结果。
 {% else %}
 请观察上方按时间顺序排列的关键帧，盲评这段录屏中的操作是否完成了上述意图。

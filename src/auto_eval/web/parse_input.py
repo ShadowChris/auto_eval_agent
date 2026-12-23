@@ -24,7 +24,7 @@ from numbers import Real
 from typing import Literal
 
 from ..media import DEFAULT_TASK_START_TIME
-from ..query_images import attachment_image_fields
+from ..query_images import answer_image_fields, attachment_image_fields
 from ..operation_personalization import personal_inputs
 from ..operation_conversation import MAX_QUERY_IMAGES, operation_query_images
 
@@ -399,6 +399,7 @@ def _parse_jsonl_rows(content: str, mode: Mode) -> tuple[list[dict], list[str]]:
             if mode == "operation":
                 try:
                     item.update(attachment_image_fields(obj))
+                    item.update(answer_image_fields(obj))
                     item.update(personal_inputs(obj))
                     query_images = operation_query_images(obj)
                 except ValueError as exc:

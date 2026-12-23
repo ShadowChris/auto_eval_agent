@@ -41,6 +41,7 @@ from ..judges.trace_storage import (
     trace_path_reference,
 )
 from ..paths import PROJECT_ROOT, RUNS_DIR
+from ..query_images import answer_image_fields
 from ..operation_conversation import conversation_export_snapshot
 from .dataset_revision import (
     active_result_count,
@@ -827,6 +828,8 @@ def jsonl_export_rows(snapshot: dict) -> list[dict]:
             row.setdefault("context", item.get("context"))
         if item.get("query_images"):
             row.setdefault("query_images", list(item.get("query_images") or []))
+        for key, value in answer_image_fields(item).items():
+            row.setdefault(key, value)
         if item.get("answer") is not None:
             row.setdefault("answer", item.get("answer"))
         if item.get("video_path") is not None:
@@ -1257,6 +1260,7 @@ def _aligned_results(snapshot: dict, results: list[dict]) -> list[dict]:
 
 
 _RUNTIME_ITEM_FIELDS = {
+    "_answer_image",
     "frames",
     "frame_count",
     "media",
@@ -1288,6 +1292,8 @@ _OPERATION_EXPORT_COLUMNS = (
     "抽帧张数",
     "context",
     "answer",
+    "picture_path",
+    "picture_obs_url",
     "Provider",
     "Provider ID",
     "模型",
@@ -1424,6 +1430,7 @@ def _operation_export_rows(
             ),
             "context": result.get("context") or item.get("context") or "",
             "answer": result.get("answer") or item.get("answer") or "",
+            **answer_image_fields(item),
             "Provider": result.get("judge_provider", ""),
             "Provider ID": result.get("judge_provider_id", ""),
             "模型": result.get("judge_model", ""),
@@ -1553,6 +1560,9 @@ def _operation_user_result_rows(
             "attachment_url_ip": _first_export_value(
                 result.get("attachment_url_ip"), source.get("attachment_url_ip")
             ),
+            "picture_path": "",
+            "picture_obs_url": "",
+            **answer_image_fields(item),
             "answer": _first_export_value(
                 result.get("answer"), source.get("answer"), item.get("answer")
             ),
@@ -2737,6 +2747,7 @@ def write_frames_zip(
     *,
     project_root: Path = PROJECT_ROOT,
     item_indexes: set[int] | None = None,
+    group_index: int | None = None,
 ) -> Path:
     """将已有关键帧和映射清单打包到磁盘，避免大批量导出占用内存。"""
     target = Path(destination)
@@ -2752,7 +2763,9 @@ def write_frames_zip(
         if not multi_operation and not is_item_active(source_item):
             continue
         if multi_operation:
-            for variant in source_item.get("group_variants") or []:
+            for variant_index, variant in enumerate(source_item.get("group_variants") or []):
+                if group_index is not None and group_index != variant_index:
+                    continue
                 group_item = variant.get("item")
                 if not isinstance(group_item, dict):
                     continue

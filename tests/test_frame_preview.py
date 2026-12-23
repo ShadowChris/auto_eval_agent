@@ -107,7 +107,7 @@ def test_preview_component_is_independent_and_lazy():
     assert "frame-preview" in (root / "index.html").read_text(encoding="utf-8")
 
 
-def test_result_actions_are_button_styled_and_frames_stay_on_one_line():
+def test_operation_resources_move_into_detail_only_for_task_modes():
     root = Path(__file__).resolve().parents[1] / "src/auto_eval/web/static"
     html = (root / "index.html").read_text(encoding="utf-8")
     start = html.index('<table class="grid results compact-results"')
@@ -115,6 +115,11 @@ def test_result_actions_are_button_styled_and_frames_stay_on_one_line():
     js = (root / "app.js").read_text(encoding="utf-8")
     css = (root / "style.css").read_text(encoding="utf-8")
     preview = (root / "frame_preview.js").read_text(encoding="utf-8")
+    resources = (root / "query_resources.js").read_text(encoding="utf-8")
+    assert "isVideoMode.value && !isOperationBatch.value" in js
+    assert table.count('v-if="showResourceColumns"') == 9
+    assert ':colspan="resultCols.length+3"' in table
+    assert "<frame-preview" in resources and "video_preview" in resources and "judge_calls" in resources
 
     assert 'class="row-export-link"' not in table
     assert 'class="result-action-button" @click="rerunOne(r)"' in table

@@ -25,6 +25,7 @@ const round = (index,id,turn,total=3) => ({...single(index),evaluation_scope:'la
     if bindings:
         setup += """
 const results = ref([]), items = ref([]), mode = ref('operation'), activeSkill = ref('');
+const watch = () => {}, taskId = ref('test');
 const resultQuery = ref(''), correctnessFilter = ref(''), problemDimFilter = ref('');
 const summary = ref({}), isSingleApiDataset = ref(false), isMultiGroupMode = ref(false);
 const resultPageSize = ref(10), resultPage = ref(1);

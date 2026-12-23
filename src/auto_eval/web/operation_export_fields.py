@@ -52,6 +52,8 @@ OPERATION_USER_RESULT_COLUMNS = (
     "attachment_url_domain",
     "attachment_url_ip",
     "answer",
+    "picture_path",
+    "picture_obs_url",
     "correctness",
     "issue_types",
     "need_review_cate",

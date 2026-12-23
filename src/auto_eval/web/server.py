@@ -44,7 +44,7 @@ from ..expert_knowledge import ExpertKnowledgeStore, render_expert_knowledge
 from ..media import extract_scene_keyframes as extract_visual_keyframes, probe_duration
 from ..operation_keyframes import extract_scene_keyframes
 from ..paths import RUNS_DIR
-from ..query_images import attachment_image_fields
+from ..query_images import answer_image_fields, attachment_image_fields
 from ..operation_personalization import personal_inputs
 from ..report.operation import OPERATION_REPORT_ASSETS, build_operation_report_html
 from ..table_dataset import convert_table
@@ -110,7 +110,7 @@ from .operation_versions import (
     save_version_defaults,
     standard_details,
 )
-from .remote_video import cleanup_stale_video_downloads, is_remote_video_url, run_video_preparation
+from .remote_video import cleanup_stale_video_downloads, download_remote_video, is_remote_video_url, run_video_preparation
 from .video_pipeline import refresh_extraction_slots
 from .operation_comparison_import import (
     SUPPORTED_SUFFIXES as COMPARISON_IMPORT_SUFFIXES,
@@ -149,7 +149,7 @@ STATIC_VERSION_TOKEN = "__STATIC_ASSET_VERSION__"
 def _static_asset_version() -> str:
     """按前端资源内容生成短版本号，发布新文件后自动改变 URL。"""
     digest = hashlib.sha256()
-    for name in ("app.js", "style.css", "frame_preview.js"):
+    for name in ("app.js", "style.css", "frame_preview.js", "query_detail.js", "query_resources.js"):
         digest.update((STATIC_DIR / name).read_bytes())
     for name in ("operation_report.js", "operation_report.css"):
         digest.update((OPERATION_REPORT_ASSETS / name).read_bytes())
@@ -687,6 +687,7 @@ def _append_new_item_preview(item: dict, position: int, key: str) -> dict:
         **({"expected_result": personal["expected_result"]} if "expected_result" in personal else {}),
         "video_path": str(_append_preview_value(item, "video_path") or ""),
         "query_images": query_images,
+        **answer_image_fields(item),
         **attachments,
         "task_start_time": _append_preview_value(item, "task_start_time"),
         "task_end_time": _append_preview_value(item, "task_end_time"),
@@ -3442,13 +3443,30 @@ def api_export_item(
             media_type=media_types.get(image_path.suffix.lower()),
         )
 
-    if format == "video":
-        video_item = item
-        if group_index is not None:
-            variants = item.get("group_variants") or []
-            if group_index < 0 or group_index >= len(variants):
-                raise HTTPException(404, "数据组不存在")
-            video_item = variants[group_index].get("item") or {}
+    video_item = item
+    if group_index is not None and format in {"answer_image", "answer_download", "answer_tile", "video", "video_preview", "video_download", "frames", "frames_zip"}:
+        variants = item.get("group_variants") or []
+        if not 0 <= group_index < len(variants):
+            raise HTTPException(404, "数据组不存在")
+        video_item = variants[group_index].get("item") or {}
+        stem += f"_group{group_index + 1}"
+
+    if format in {"answer_image", "answer_download", "answer_tile"}:
+        archive = video_item.get("_answer_image") or {}
+        if format == "answer_tile":
+            tiles = archive.get("tiles") or []
+            if not 0 <= image_index < len(tiles):
+                raise HTTPException(404, "回答截图切片不存在")
+            raw = tiles[image_index]
+        else:
+            raw = archive.get("original")
+        path = Path(raw or "").resolve()
+        if not (path.is_relative_to((RUNS_DIR / "answer_images").resolve())
+                and path.suffix.lower() in QUERY_IMAGE_EXTENSIONS and path.is_file()):
+            raise HTTPException(404, "回答长图不存在")
+        return FileResponse(path, filename=f"{stem}_answer{path.suffix}" if format == "answer_download" else None)
+
+    if format in {"video", "video_preview", "video_download"}:
         raw_path = str(video_item.get("video_path") or "").strip()
         if not raw_path:
             media = video_item.get("media") or []
@@ -3456,7 +3474,16 @@ def api_export_item(
         if not raw_path:
             raise HTTPException(404, "该条结果没有原始视频路径")
         if is_remote_video_url(raw_path):
-            return RedirectResponse(raw_path, status_code=307)
+            if format != "video_download":
+                return RedirectResponse(raw_path, status_code=307)
+            # 跨域直链的 download 属性可能被忽略，只在显式下载时中转。
+            directory = tempfile.TemporaryDirectory(prefix="auto_eval_video_")
+            try:
+                path = download_remote_video(raw_path, Path(directory.name))
+                return FileResponse(path, filename=f"{stem}.mp4", background=BackgroundTask(directory.cleanup))
+            except (OSError, ValueError) as exc:
+                directory.cleanup()
+                raise HTTPException(502, "原视频下载失败，请检查远程链接是否有效") from exc
         try:
             video_path = _resolve_operation_video_path(raw_path)
         except ValueError as exc:
@@ -3464,6 +3491,7 @@ def api_export_item(
         return FileResponse(
             video_path,
             filename=f"{stem}{video_path.suffix.lower()}",
+            content_disposition_type="inline" if format == "video_preview" else "attachment",
         )
 
     if format in {"frames", "frames_zip"}:
@@ -3472,13 +3500,17 @@ def api_export_item(
         archive_path = export_dir / (
             f".{task_id}.{item_index}.{uuid.uuid4().hex}.zip"
         )
-        write_frames_zip(data, archive_path, item_indexes={item_index})
+        write_frames_zip(data, archive_path, item_indexes={item_index}, group_index=group_index)
         return FileResponse(
             archive_path,
             media_type="application/zip",
             filename=f"{stem}_frames.zip",
             background=BackgroundTask(archive_path.unlink, missing_ok=True),
         )
+
+    if format == "detail":
+        from .query_detail import query_detail
+        return JSONResponse(query_detail(data, item_index), headers={"Cache-Control": "no-store"})
 
     if format in {"judge", "judge_calls"}:
         payload = load_item_judge_calls(data, item_index)
@@ -3496,7 +3528,7 @@ def api_export_item(
 
     raise HTTPException(
         400,
-        "format 必须是 query_image、video、frames_zip 或 judge_calls",
+        "format 必须是 query_image、video、video_preview、video_download、frames_zip、detail 或 judge_calls",
     )
 
 
