@@ -1,7 +1,7 @@
 import { ref, computed, watch, nextTick, onUnmounted } from "https://unpkg.com/vue@3/dist/vue.esm-browser.js";
 
 export const FramePreview = {
-  props: { taskId: String, itemIndex: Number },
+  props: { taskId: String, itemIndex: Number, selectedGroup: Number },
   setup(props) {
     const dialog = ref(null);
     const manifest = ref(null);
@@ -30,7 +30,7 @@ export const FramePreview = {
     function close() { dialog.value?.close(); dispose(); }
     async function open() {
       dispose();
-      groupIndex.value = 0;
+      groupIndex.value = props.selectedGroup ?? 0;
       frameIndex.value = 0;
       dialog.value?.showModal();
       loading.value = true;
@@ -95,7 +95,8 @@ export const FramePreview = {
           <p v-if="loading" class="frame-preview-message" role="status">正在加载抽帧列表…</p>
           <p v-else-if="error" class="run-error" role="alert">{{ error }}</p>
           <template v-else-if="manifest">
-            <label v-if="manifest.groups.length>1" class="frame-preview-group">数据组
+            <strong v-if="selectedGroup!=null" class="frame-preview-group">{{ group?.group_name }} · {{ frames.length }} 张</strong>
+            <label v-else-if="manifest.groups.length>1" class="frame-preview-group">数据组
               <select v-model.number="groupIndex" aria-label="抽帧数据组"><option v-for="(entry,index) in manifest.groups" :key="index" :value="index">{{ entry.group_name }}（{{ entry.frame_count }}张）</option></select>
             </label>
             <p v-if="!frames.length" class="frame-preview-message">该题或数据组暂无抽帧结果；尚未评估或视频准备失败时不会生成帧。</p>

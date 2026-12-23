@@ -4,6 +4,23 @@ from __future__ import annotations
 import math
 
 
+ANSWER_IMAGE_FIELDS = ("picture_path", "picture_obs_url")
+
+
+def answer_image_fields(row: dict) -> dict[str, str]:
+    """回答截图独立于用户附件；只提取引用，不访问网络。"""
+    source = row.get("source_data")
+    source = source if isinstance(source, dict) else {}
+    result = {}
+    for obj in (row, row.get("metadata"), source, source.get("metadata")):
+        if isinstance(obj, dict):
+            for key in ANSWER_IMAGE_FIELDS:
+                value = obj.get(key)
+                if isinstance(value, str) and value.strip():
+                    result.setdefault(key, value.strip())
+    return result
+
+
 ATTACHMENT_URL_FIELDS = ("attachment_url_domain", "attachment_url_ip")
 
 

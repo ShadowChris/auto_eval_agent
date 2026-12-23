@@ -46,7 +46,9 @@ def test_single_turn_system_prompt_matches_confirmed_policy_rendering():
     rendered = OPERATION_SYSTEM.render(persona="终端用户", dims=skill.rubrics, scale=5,
         policy=skill.operation_policy, expert_knowledge_text="", multi_group=False,
         has_query_images=False, multi_turn=False, latest_turn=False)
-    assert hashlib.sha256(rendered.encode()).hexdigest() == "1b684be1bb6320b961f53b0562451066c825e0f1071d534417ca401ac499185a"
+    assert "即使回答覆盖全部提问也不能反推缺失文字" in rendered
+    assert "【Agent 最终回答截图】" not in rendered
+    assert hashlib.sha256(rendered.encode()).hexdigest() == "a2b882f2889edb26fe9f2292a1f70664cb4cf5beade683a7ff7d0b8d3e40b5a1"
 
 
 def test_shared_policy_terms_are_scoped_to_the_current_round_only_for_multi_turn():

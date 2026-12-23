@@ -13,6 +13,8 @@ from auto_eval.judges.skill_router import SkillRouter
 from auto_eval.schema import EvalItem
 from auto_eval.table_dataset import convert_table
 from auto_eval.web import server
+from auto_eval.web.answer_images import prepare_answer_image
+from auto_eval.web.runner import _to_evalitem
 from auto_eval.web.history import export_rows, jsonl_export_rows, rows_to_jsonl
 from auto_eval.web.operation_media import prepare_operation_query_images
 from auto_eval.web.parse_input import parse_jsonl
@@ -177,8 +179,116 @@ async def test_operation_prompt_separates_query_image_from_recording_frames(
     )
 
     assert "【原始用户输入图片】" not in client.system
+    assert "【Agent 最终回答截图】" not in client.system
     assert "user_content_parts" not in client.kwargs
     assert client.kwargs["user_image_refs"] == [str(frame_1)]
+
+    path = tmp_path / "answer.png"
+    Image.new("RGB", (1080, 3100), "white").save(path)
+    row = {"id": "x", "query": "导航", "category": "operation", "frames": [str(frame_1)],
+           "metadata": {"picture_path": str(path)}, "query_images": [str(query_image)]}
+    assert not prepare_answer_image(row, base_dir=tmp_path, runs_dir=tmp_path / "runs")
+    tiles = row["_answer_image"]["tiles"]
+    assert len(tiles) == 3
+    with Image.open(tiles[0]) as first, Image.open(tiles[-1]) as last:
+        assert first.size == (1080, 1600) and last.size == (1080, 220)
+    await judge.score(_to_evalitem(row, 0, operation=True), "agent", "", eval_mode="operation")
+    assert "截图不能替代录屏" in client.system
+    assert "录屏遮挡或裁切是缺证而非冲突" in client.system
+    assert "录屏已明确冲突时不得覆盖" in client.system
+    assert "补充核验后仍无法确认完整用户原话" in client.system
+    assert client.kwargs["user_image_roles"] == ["query_image", *(["answer_image"] * 3), "recording_frame"]
+    assert client.kwargs["user_image_refs"] == [str(query_image), *tiles, str(frame_1)]
+    assert "personalization" not in client.system
+
+
+def test_answer_picture_fallback_and_preview(tmp_path, monkeypatch):
+    from auto_eval.web import answer_images, query_detail
+
+    original = _image(tmp_path / "answer.webp")
+    runs = tmp_path / "runs"
+    item = {"picture_obs_url": "https://example.test/a?token=secret", "picture_path": str(original)}
+    calls = []
+
+    def resolve(value, **kwargs):
+        calls.append(value)
+        if value.startswith("https"):
+            raise ValueError(value)
+        return original
+
+    monkeypatch.setattr(answer_images, "resolve_operation_query_image_path", resolve)
+    warnings = prepare_answer_image(item, runs_dir=runs)
+    assert calls == [item["picture_obs_url"], str(original)]
+    assert "已使用 picture_path" in warnings[0] and "secret" not in warnings[0]
+    snapshot = {"task_id": "test", "items": [item]}
+    monkeypatch.setattr(server, "RUNS_DIR", runs)
+    monkeypatch.setattr(server, "get_live_task", lambda _: None)
+    monkeypatch.setattr(server, "load_snapshot", lambda _: snapshot)
+    monkeypatch.setattr(query_detail, "load_item_judge_calls", lambda *_: {"judge_calls": [
+        {"image_refs": item["_answer_image"]["tiles"], "image_roles": ["answer_image"]}]})
+    detail = query_detail.query_detail(snapshot, 0)
+    assert detail["resources"][0]["answer_source"] == "picture_path"
+    assert detail["resources"][0]["frame_count"] == 0
+    client = TestClient(server.app)
+    assert client.get(detail["calls"][0]["media"][0]["url"]).headers["content-type"] == "image/jpeg"
+    url = "/api/eval/test/items/0/export?format=answer_image"
+    assert client.get(url).content == original.read_bytes()
+    item["_answer_image"]["original"] = str(original)
+    assert client.get(url).status_code == 404
+    item.pop("picture_path")
+    assert "未使用回答长图" in prepare_answer_image(item, runs_dir=runs)[0]
+    assert "_answer_image" not in item
+
+
+def test_answer_picture_per_turn_and_csv(tmp_path):
+    from auto_eval.query_images import answer_image_fields
+
+    path = tmp_path / "dataset.csv"
+    path.write_text("序号,query,video_path,picture_path,picture_obs_url\n1,点餐,a.mp4,a.png,https://test/a.png\n")
+    row = convert_table(path, project_root=tmp_path).rows[0]
+    items, errors = parse_jsonl(json.dumps(row), "operation")
+    assert not errors
+    assert items[0]["picture_path"] == "a.png" and items[0]["picture_obs_url"] == "https://test/a.png"
+    rows = [{"id": str(n), "query": "点餐", "video_path": "a.mp4", "session_group": "g",
+             "turn_index": n, "task_start_time": n * 5, "task_end_time": n * 5 + 3} for n in (0, 1)]
+    rows[0]["metadata"] = {"picture_path": "first.png"}
+    items, errors = parse_jsonl("\n".join(map(json.dumps, rows)), "operation")
+    assert not errors
+    assert items[0]["picture_path"] == "first.png"
+    assert not answer_image_fields(items[1])
+
+
+@pytest.mark.asyncio
+async def test_answer_picture_runner_preserves_recording_on_failure(tmp_path, monkeypatch):
+    from auto_eval.web import runner
+    from auto_eval.web.operation_versions import standard_snapshot
+
+    monkeypatch.setattr(runner, "RUNS_DIR", tmp_path / "runs")
+    monkeypatch.setenv("OPERATION_VIDEO_ROOTS", str(tmp_path))
+    monkeypatch.setattr(runner, "_persist_task", lambda *a, **kw: True)
+    monkeypatch.setattr(runner, "prepare_session_operation_item",
+                        lambda item, **kw: {**item, "frames": ["kf.jpg"], "frame_count": 1})
+    seen = {}
+
+    async def evaluate(mode, index, row, *args, **kwargs):
+        seen[index] = _to_evalitem(row, index, operation=True)
+        return {"index": index, "item_id": row["id"], "query": row["query"],
+                "correctness": "ok", "rubric": {}, "total": None}
+
+    monkeypatch.setattr(runner, "_eval_one", evaluate)
+    image = _image(tmp_path / "answer.png")
+    rows = [server._normalize_single_operation_item({
+        "id": str(n), "query": "打开设置", "video_path": "a.mp4", "metadata": {"picture_path": str(path)}
+    }) for n, path in enumerate((image, tmp_path / "missing.png"))]
+    task = runner.Task(id="answer-image", mode="operation", items=rows, options={
+        "concurrency": 1, "evaluation_snapshot": standard_snapshot("operation-v1.1"),
+    })
+    await runner._run(task, load_config(Path("config")))
+    assert len(seen[0].answer_images) == 1 and not seen[1].answer_images
+    assert all(item.metadata["frames"] == ["kf.jpg"] for item in seen.values())
+    results = {row["index"]: row for row in task.results}
+    assert results[1]["correctness"] == "ok" and "未使用回答长图" in results[1]["input_warnings"][0]
+    assert not results[0].get("input_warnings")
 
 
 def test_query_image_upload_validates_and_returns_runtime_path(

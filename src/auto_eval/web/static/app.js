@@ -1,5 +1,6 @@
 import { createApp, ref, computed, watch, onMounted, onUnmounted, nextTick } from "https://unpkg.com/vue@3/dist/vue.esm-browser.js";
 import { FramePreview } from "./frame_preview.js";
+import { QueryDetail } from "./query_detail.js";
 import * as echarts from "https://unpkg.com/echarts@5/dist/echarts.esm.min.js";
 
 // Presentation only: keep original result objects/indices for reruns and exports.
@@ -65,6 +66,7 @@ function buildResultPages(rows, pageSize, items, groupConversations) {
 createApp({
   components: {
     FramePreview,
+    QueryDetail,
     OperationReport: {
       props: ["taskId", "revision", "report"],
       setup(props) {
@@ -249,7 +251,7 @@ createApp({
     const standardRuleSections = [
       ["scope_rules", "评估范围"], ["single_turn_scope_rules", "单轮范围"],
       ["multi_turn_rules", "多轮规则"], ["evidence_rules", "视觉证据规则"],
-      ["query_image_rules", "用户输入图片"], ["conditional_rules", "条件任务"],
+      ["answer_image_rules", "回答长图"], ["query_image_rules", "用户输入图片"], ["conditional_rules", "条件任务"],
       ["expected_result_rules", "预期结果验收规则"],
       ["personalization_rules", "个性化评估规则及评分维度"],
       ["low_level_rules", "低级错误"], ["prior_knowledge", "通用先验"],
@@ -274,6 +276,7 @@ createApp({
     const rateLimitRequests = ref(9);
     const rateLimitWindowSeconds = ref(1);
     const evalTimeout = ref(300);
+    const isOperationBatch = computed(() => ["operation", "operation_multi_group"].includes(mode.value));
     const running = ref(false);
     const progress = ref(0);
     const total = ref(0);
@@ -312,6 +315,8 @@ createApp({
     const pieChart = ref(null);
     const barChartRefs = ref([]);
     const resultBrowser = ref(null);
+    const expandedQuery = ref(null);
+    const detailTab = ref(0);
     const activeSkill = ref("");
     const resultQuery = ref("");
     const correctnessFilter = ref("");
@@ -505,7 +510,7 @@ createApp({
           compare: "每行一题：query [||| @context: 背景] ||| answerA ||| answerB [||| reference]",
           online: "每行一题：query [||| @context: 背景] [||| reference]   （后端现场调模型生成回答，再盲评）",
           process: "每行一题：query [||| @context: 背景] ||| answer ||| trace [||| reference]",
-          operation: "可逐题上传，也可导入 JSONL、CSV、XLSX：query、query_images(可选)、context(可选)、user_profile_snapshot/用户画像(可选)、expected_result/GT/预期结果(可选)、video_path、agent_statement(可选)、task_start_time/task_end_time(可选，单位秒)；相对媒体路径以项目根目录为基准。",
+          operation: "可逐题上传，也可导入 JSONL、CSV、XLSX：query、query_images(可选)、context(可选)、user_profile_snapshot/用户画像(可选)、expected_result/GT/预期结果(可选)、picture_obs_url/picture_path(回答长图，可选)、video_path、agent_statement(可选)、task_start_time/task_end_time(可选，单位秒)；相对媒体路径以项目根目录为基准。",
           operation_multi_group: "分别导入至少两组任务类 JSONL、CSV 或 XLSX，按 case_id 对齐并校验 query；同一 case 的多组录屏使用同一次模型调用和同一套任务类标准评估。",
           rich_content: "可逐题上传，也可导入 JSONL：query、context(可选)、video_path、category/answer_text/content_start_time/content_end_time(均可选)；普通图片不算挂卡，回答区域蓝色文字按 Superlink 统计。",
           rich_content_quality: "综合评测：先视觉识别挂卡/Superlink（需选识别裁判），再将结果注入盲评裁判做回答质量评测（可多选）。格式与垂域视觉评测相同。",
@@ -567,6 +572,7 @@ createApp({
       key: importedPreviewKey(item, index),
       incoming_id: String(item.id || `第${index + 1}条`),
       has_profile: !!item.user_profile_snapshot || item.turns?.some(t => t.user_profile_snapshot),
+      picture: item.picture_obs_url || item.picture_path,
       expected_result: item.expected_result || item.turns?.map(t => t.expected_result).filter(Boolean).join("；"),
       query: item.query || "",
       context: (item.turns || []).length
@@ -1376,9 +1382,10 @@ createApp({
     }
 
     const resultActionWidths = { video: 120, frames: 152, trace: 132, rerun: 80 };
+    const showResourceColumns = computed(() => isVideoMode.value && !isOperationBatch.value);
     const resultTableWidth = computed(
       () => 42 + 48 + resultCols.value.reduce((sum, c) => sum + columnWidth(c), 0)
-        + (isVideoMode.value ? resultActionWidths.video + resultActionWidths.frames + resultActionWidths.trace : 0)
+        + (showResourceColumns.value ? resultActionWidths.video + resultActionWidths.frames + resultActionWidths.trace : 0)
         + resultActionWidths.rerun
     );
 
@@ -1451,6 +1458,22 @@ createApp({
     });
     const pagedResults = computed(() => currentResultPage.value.rows);
     const resultPageOffset = computed(() => currentResultPage.value.offset);
+    watch(taskId, () => { expandedQuery.value = null; });
+    watch(pagedResults, rows => {
+      if (!rows.some(r => r.index === expandedQuery.value)) expandedQuery.value = null;
+    });
+    function toggleQuery(row) {
+      detailTab.value = 0;
+      expandedQuery.value = expandedQuery.value === row.index ? null : row.index;
+    }
+    function moveQuery(position) {
+      const page = resultPages.value.find(p => position >= p.offset && position < p.offset + p.rows.length);
+      if (!page) return;
+      resultPage.value = resultPages.value.indexOf(page) + 1;
+      expandedQuery.value = page.rows[position - page.offset].index;
+      nextTick(() => resultBrowser.value?.querySelector(".query-detail-link[aria-expanded=true]")
+        ?.scrollIntoView({ block: "start", inline: "nearest" }));
+    }
     const hasConversationResults = computed(() => mode.value === "operation" && !isMultiGroupMode.value
       && filteredResults.value.some(result => resultConversationMeta(result, items.value)));
     function resultConversationHeading(result) {
@@ -1865,6 +1888,8 @@ createApp({
         queryImages: [],
         user_profile_snapshot: "",
         expected_result: "",
+        picture_path: "", picture_obs_url: "",
+        answerUploading: false, answerUploadError: "",
         queryImageName: "",
         queryImagePreview: "",
         queryImageUploading: false,
@@ -1945,6 +1970,27 @@ createApp({
       }
     }
     function onOpVideo(e, i) { uploadVideo(i, e.target.files[0]); e.target.value = ""; }
+    async function uploadAnswerImage(event, it) {
+      const file = event.target.files[0];
+      event.target.value = "";
+      if (!file || it.answerUploading) return;
+      it.answerUploading = true;
+      it.answerUploadError = "";
+      try {
+        if (file.size > 10 * 1024 * 1024) throw new Error("回答长图超过 10MB 限制");
+        const body = new FormData();
+        body.append("file", file);
+        const response = await fetch("/api/upload/query-image", { method: "POST", body });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(providerApiErrorText(data, "回答长图上传失败"));
+        it.picture_path = data.query_image_path;
+        it.picture_obs_url = "";
+      } catch (error) {
+        it.answerUploadError = error?.message || String(error);
+      } finally {
+        it.answerUploading = false;
+      }
+    }
     async function uploadQueryImage(i, file) {
       const it = opItems.value[i];
       if (!file || it.queryImageUploading) return;
@@ -2035,6 +2081,7 @@ createApp({
               context: item.context || "",
               user_profile_snapshot: item.user_profile_snapshot,
               expected_result: item.expected_result,
+              picture_path: item.picture_path, picture_obs_url: item.picture_obs_url,
               category: item.category === "default" ? "" : (item.category || ""),
               videoName: String(item.video_path || "").split(/[\\/]/).pop(),
               videoPath: item.video_path || "",
@@ -2316,6 +2363,10 @@ createApp({
               || importedDatasetSelections.value[String(sourceIndex)] !== false
             ),
         );
+        if (valid.some(({it}) => it.answerUploading)) {
+          runError.value = "请等待回答长图上传完成";
+          return;
+        }
         if (!valid.length) {
           if (hasImportedOperationDataset.value && selectedImportedDatasetCount.value === 0) {
             runError.value = "没有需要评估的数据，请至少勾选一条导入数据。";
@@ -2334,6 +2385,9 @@ createApp({
           if (mode.value === "operation") {
             item.category = "operation";
             if (it.user_profile_snapshot) item.user_profile_snapshot = it.user_profile_snapshot;
+            for (const key of ["picture_path", "picture_obs_url"]) {
+              if (it[key]?.trim()) item[key] = it[key].trim();
+            }
             if (typeof it.expected_result === "string") item.expected_result = it.expected_result.trim();
             item.answer = (it.answer || "").trim();
             if (it.inputError) item.input_error = it.inputError;
@@ -4826,6 +4880,7 @@ createApp({
       moveSearchProvider,
       editSearchProvider, saveSearchProvider, deleteSearchProvider, testSearchProvider, testSearchProviderDraft,
       concurrency, rateLimitRequests, rateLimitWindowSeconds, evalTimeout,
+      isOperationBatch,
       executionMode, versionBusy, versionName, versionScope, versionPanelOpen, versionMode,
       operationVersions, selectedKeyframeVersion, selectedStandardVersion, forkKeyframeVersion, forkStandardVersion,
       operationVersionLabel, operationVersionLabelById, defaultOperationVersionLabel, historyKeyframeVersionLabel,
@@ -4871,7 +4926,7 @@ createApp({
       factPreviewDialog, factPreviewEntry, openFactPreview,
       progressPage, progressPageCount, progressJumpPage,
       resultJumpPage,
-      pieChart, barChartRefs, resultBrowser, setBarRef, renderCharts,
+      pieChart, barChartRefs, resultBrowser, expandedQuery, detailTab, toggleQuery, moveQuery, setBarRef, renderCharts, uploadAnswerImage,
       activeSkill, resultQuery, correctnessFilter, problemDimFilter, resultPage, resultPageSize, resultQueryImagePreviewIndex, resultQueryImagePreviewItemIndex,
       skillTabs, rubricDims, filteredResults, pagedResults, pageCount, resultPageOffset, hasConversationResults, resultConversationHeading, resultTurnLabel, resultTableWidth, resultActionWidths, fallbackStat,
       operationGroups, groupAlignment, groupAligning, multiGroupColumns, multiGroupResult, displayArray, groupRoleLabel,
@@ -4899,7 +4954,7 @@ createApp({
       removeComparisonSource, moveComparisonSource, clearComparisonSources,
       beginComparisonSourceNameEdit, saveComparisonSourceName,
       cancelComparisonSourceNameEdit, comparisonSourceRoleLabel,
-      itemVideoLinks,
+      itemVideoLinks, showResourceColumns,
       generateHistoryComparison, exportHistoryComparison, exportHtml,
       comparisonCorrectnessCount, comparisonIsBestOkRate, changeComparisonScope,
       comparisonPairChangeClass, comparisonPairChangeLabel, comparisonIssueRows,

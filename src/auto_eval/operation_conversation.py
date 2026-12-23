@@ -6,7 +6,7 @@ from typing import Any
 
 from .schema import OperationTurn
 from .operation_personalization import INPUT_FIELDS, personal_inputs
-from .query_images import attachment_image_urls
+from .query_images import ANSWER_IMAGE_FIELDS, answer_image_fields, attachment_image_urls
 
 MAX_QUERY_IMAGES = 4
 OPERATION_ROUND_FRAME_VERSION = "bounded-round-v3"
@@ -150,11 +150,11 @@ def _group(rows: list[dict], *, parent: dict | None = None, fallback_id: str = "
         turn = OperationTurn(
             id=str(row.get("id") or ""), query=query.strip(), answer=answer,
             context=context, query_images=operation_query_images(row),
-            **personal_inputs(row),
+            **personal_inputs(row), **answer_image_fields(row),
             turn_index=index, source_data=_source(row), **times,
             source_line=row.get("source_line"),
         )
-        turns.append(turn.model_dump(exclude={"user_profile_snapshot", "expected_result"} - turn.model_fields_set))
+        turns.append(turn.model_dump(exclude={"user_profile_snapshot", "expected_result", *ANSWER_IMAGE_FIELDS} - turn.model_fields_set))
     result.update({
         "id": conversation_id, "conversation_id": conversation_id,
         "case_id": result.get("case_id", conversation_id), "turns": turns,
@@ -272,12 +272,13 @@ def _round_item(conversation: dict, index: int, *, turn_count: int | None = None
     row["category"] = row.get("category") or "operation"
     # The conversation inherits the first row's extras. Never leak that
     # round's profile or expected outcome into a later round via aliases.
-    for aliases in INPUT_FIELDS.values():
+    for aliases in (*INPUT_FIELDS.values(), ANSWER_IMAGE_FIELDS):
         for key in aliases:
             row.pop(key, None)
             if isinstance(row.get("metadata"), dict) and key in row["metadata"]:
                 row["metadata"] = {k: v for k, v in row["metadata"].items() if k != key}
     row.update(personal_inputs(current))
+    row.update(answer_image_fields(current))
     row.pop("session_group", None)
     if "session_group" in source_data:
         row["session_group"] = source_data["session_group"]
@@ -591,7 +592,7 @@ def validate_round_prefixes(items: list[dict], *, _seen: dict | None = None) -> 
         updates: dict[tuple[str, int], tuple] = {}
         for index, turn in enumerate(item.get("turns") or [], 1):
             original = turn.get("source_data") or turn
-            signature = (turn.get("query"), turn.get("answer") or "", turn.get("context") or "", personal_inputs(turn),
+            signature = (turn.get("query"), turn.get("answer") or "", turn.get("context") or "", personal_inputs(turn), answer_image_fields(turn),
                 tuple(operation_query_images(original)), turn.get("task_start_time"), turn.get("task_end_time"))
             first_id = (item.get("turns") or [{}])[0].get("id")
             key = (str(item.get("conversation_id") or first_id or item.get("case_id") or item.get("id")), index)

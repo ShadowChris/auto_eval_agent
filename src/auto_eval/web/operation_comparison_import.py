@@ -18,6 +18,7 @@ from ..analysis.operation_statistics import (
     normalize_operation_issue_types,
 )
 from ..judges.operation_fields import LEGACY_REVIEW_CATEGORIES, split_operation_issue_fields
+from ..query_images import answer_image_fields
 from .operation_export_fields import (
     OPERATION_INTERNAL_ROUND_FIELDS,
     operation_display_inputs,
@@ -447,6 +448,8 @@ def _standard_export(
         "attachment_path": ("attachment_path",),
         "attachment_url_domain": ("attachment_url_domain",),
         "attachment_url_ip": ("attachment_url_ip",),
+        "picture_path": ("picture_path",),
+        "picture_obs_url": ("picture_obs_url",),
         "answer": ("answer", "agent_statement", "回复内容"),
         "need_review_cate": ("need_review_cate", "需复核类别"),
         "card_presence": ("card_presence", "是否挂卡"),
@@ -477,6 +480,7 @@ def _standard_export(
     for output_key, candidates in aliases.items():
         value, _ = _field(record, candidates)
         export[output_key] = value
+    export.update(answer_image_fields(record))
     for output_key in (
         "answer",
         "card_presence",

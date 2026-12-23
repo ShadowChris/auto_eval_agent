@@ -259,7 +259,7 @@
                     <small v-if="row.incoming_id && row.incoming_id !== row.key">id: {{ row.incoming_id }}</small>
                   </td>
                   <td><div class="append-preview-cell" :title="row.query">{{ row.query || '—' }}</div></td>
-                  <td><div class="append-preview-cell" :title="row.context">{{ row.context || '未提供' }}</div><div v-if="row.has_profile" class="hint">已提供用户画像</div><div v-if="row.expected_result" class="hint">预期：{{ row.expected_result }}</div></td>
+                  <td><div class="append-preview-cell" :title="row.context">{{ row.context || '未提供' }}</div><div v-if="row.has_profile" class="hint">已提供用户画像</div><div v-if="row.expected_result" class="hint">预期：{{ row.expected_result }}</div><div v-if="row.picture || row.picture_obs_url || row.picture_path" class="hint append-preview-cell">回答长图：{{ row.picture || row.picture_obs_url || row.picture_path }}</div></td>
                   <td><div class="append-preview-cell append-path-cell" :title="row.video_path">{{ row.video_path || '未提供' }}</div></td>
                   <td><div class="append-preview-cell append-path-cell" :title="formatAppendPreviewImages(row.query_images)">{{ formatAppendPreviewImages(row.query_images) }}</div><small v-if="row.attachment_url_domain || row.attachment_url_ip" class="hint" :title="formatAttachmentUrls({attachmentUrlDomain:row.attachment_url_domain,attachmentUrlIp:row.attachment_url_ip})">域名链接：{{ row.attachment_url_domain ? '已提供' : '未提供' }} · IP 备用：{{ row.attachment_url_ip ? '已提供' : '未提供' }}</small></td>
                   <td>{{ formatAppendPreviewTimeRange(row) }}</td>
@@ -370,7 +370,7 @@
         <p v-if="mode==='operation'" class="hint">支持 JSONL、CSV、XLSX。表格必需列：<strong>query</strong>，以及 <strong>id / index / 序号</strong> 至少一列。非空 id 直接复用，缺失时按 index 或序号生成。视频优先读取 <strong>video_path</strong>；没有该列时使用<strong>原文件名</strong>拼接，<strong>文件路径</strong>可选。Excel 优先读取“合并数据”工作表。</p>
         <p v-if="mode==='operation'" class="hint">video_path 支持本地路径或 HTTP/HTTPS 视频直链；开始评估时临时下载，单题评估结束后删除临时原视频。下载或视频校验失败会显示在对应题目下方。</p>
         <p v-else class="hint">示例：{"id":"rich_001","query":"北京明天天气怎么样","context":"当前地点北京","video_path":"data/rich_content/weather.mp4","category":"weather","answer_text":"北京明天晴","content_start_time":0,"content_end_time":18.5}</p>
-        <p v-if="mode==='operation'" class="hint op-optional-fields-help">可选字段：id（题号）、context（背景）、user_profile_snapshot（用户画像）、expected_result / GT（预期结果）、attachment_url_domain / attachment_url_ip（同一张用户图片的域名/IP 地址）、agent_statement / answer（自述）、task_start_time / task_end_time（任务起止时间，单位秒）。图片域名地址优先，为空或读取失败时尝试 IP 地址；两者为空则无附件图片。不再读取 attachment_path；仍支持显式 query_images 多图和手动上传。视频及图片在开始评估时校验。多轮优先用 session_group（会话字符串）和 turn_index（从0开始的轮次）归组，同组按轮次排序；这两个字段为空时，兼容连续的 is_start/is_end（TRUE/FALSE）首尾标记。每轮必须提供完整视频中的起止秒数；每轮独立勾选、评估和重跑，自动携带截至本轮的历史 Query、Answer 和画面，仅评本轮承接要求，导出保持原始行序。</p>
+        <p v-if="mode==='operation'" class="hint op-optional-fields-help">可选字段：id（题号）、context（背景）、user_profile_snapshot（用户画像）、expected_result / GT（预期结果）、attachment_url_domain / attachment_url_ip（同一张用户图片的域名/IP 地址）、agent_statement / answer（自述）、picture_obs_url / picture_path（回答长图，优先 HTTP(S) 地址，失败再读本地路径）、task_start_time / task_end_time（任务起止时间，单位秒）。图片域名地址优先，为空或读取失败时尝试 IP 地址；两者为空则无附件图片。不再读取 attachment_path；仍支持显式 query_images 多图和手动上传。视频及图片在开始评估时校验。多轮优先用 session_group（会话字符串）和 turn_index（从0开始的轮次）归组，同组按轮次排序；这两个字段为空时，兼容连续的 is_start/is_end（TRUE/FALSE）首尾标记。每轮必须提供完整视频中的起止秒数；每轮独立勾选、评估和重跑，自动携带截至本轮的历史 Query、Answer 和画面，仅评本轮承接要求，导出保持原始行序。</p>
         <p v-if="mode==='operation'" class="hint">v1.1：预期结果用于任务验收，仅提供用户画像才启用个性化独立评分。两项均会发给模型，随数据集保留和导出，请先脱敏。</p>
         <div v-if="datasetImportSummary" class="summary dataset-import-summary">
           <span>格式 {{ datasetImportSummary.format }}</span>
@@ -413,7 +413,7 @@
                   <div v-if="row.input_error" class="err">输入异常（将保留为失败行）：{{ row.input_error }}</div>
                   <div v-for="warning in row.input_warnings" :key="warning" class="hint">{{ warning }}</div>
                 </td>
-                <td><div class="append-preview-cell" :title="row.context">{{ row.context || '未提供' }}</div><div v-if="row.has_profile" class="hint">已提供用户画像</div><div v-if="row.expected_result" class="hint">预期：{{ row.expected_result }}</div></td>
+                <td><div class="append-preview-cell" :title="row.context">{{ row.context || '未提供' }}</div><div v-if="row.has_profile" class="hint">已提供用户画像</div><div v-if="row.expected_result" class="hint">预期：{{ row.expected_result }}</div><div v-if="row.picture || row.picture_obs_url || row.picture_path" class="hint append-preview-cell">回答长图：{{ row.picture || row.picture_obs_url || row.picture_path }}</div></td>
                 <td><div class="append-preview-cell append-path-cell" :title="row.video_path">{{ row.video_path || '未提供' }}</div></td>
                 <td><div class="append-preview-cell append-path-cell" :title="formatAppendPreviewImages(row.query_images)">{{ formatAppendPreviewImages(row.query_images) }}</div><small v-if="row.attachment_url_domain || row.attachment_url_ip" class="hint" :title="formatAttachmentUrls({attachmentUrlDomain:row.attachment_url_domain,attachmentUrlIp:row.attachment_url_ip})">域名链接：{{ row.attachment_url_domain ? '已提供' : '未提供' }} · IP 备用：{{ row.attachment_url_ip ? '已提供' : '未提供' }}</small></td>
                 <td>{{ formatAppendPreviewTimeRange(row) }}</td>
@@ -477,6 +477,20 @@
         <div v-if="entry.item.videoPath" class="op-path">{{ entry.item.videoPath }}</div>
         <textarea v-if="mode==='operation'" v-model="entry.item.answer" rows="1" placeholder="(可选) agent 自述，如「我已设好7点闹钟」—— 用于交叉验证是否只说不做"></textarea>
         <textarea v-else v-model="entry.item.answer" rows="2" placeholder="(可选) answer_text，只辅助理解回答语义，不能证明画面中存在挂卡或蓝色链接"></textarea>
+        <details v-if="mode==='operation'" class="answer-picture">
+          <summary>回答长图（可选）{{ entry.item.picture_path || entry.item.picture_obs_url ? ' · 已提供' : '' }}</summary>
+          <div class="op-upload">
+            <label class="op-upload-btn">
+              <input type="file" accept="image/jpeg,image/png,image/webp" hidden :disabled="entry.item.answerUploading"
+                     @change="uploadAnswerImage($event, entry.item)">
+              {{ entry.item.answerUploading ? '上传中…' : '上传回答长图' }}
+            </label>
+            <span class="hint">或填写下方地址。优先读取链接，失败再读服务器路径。上传会替换已填地址。</span>
+            <span v-if="entry.item.answerUploadError" class="err">{{ entry.item.answerUploadError }}</span>
+          </div>
+          <input v-model.trim="entry.item.picture_obs_url" placeholder="picture_obs_url · HTTP(S) 链接" />
+          <input v-model.trim="entry.item.picture_path" placeholder="picture_path · 服务器本地图片路径" />
+        </details>
         <div v-if="mode==='operation'" class="hint op-import-fields" aria-label="任务可选字段">
           <span class="op-import-path">{{ formatAttachmentUrls(entry.item) }}</span>
           <span>task_start_time：{{ formatOptionalTaskTime(entry.item.taskStartTime, '开始') }}</span>
@@ -1318,13 +1332,16 @@
         <span class="result-count">共 {{ filteredResults.length }} 个 Case</span>
       </div>
       <div class="result-table-wrap">
-        <table class="grid multi-group-matrix">
+        <table class="grid multi-group-matrix operation-result-grid">
           <thead><tr><th>选择</th><th>#</th><th>case_id / Query</th><th>策略 / 图片数</th><th v-for="group in multiGroupColumns" :key="group.group_id">{{ groupRoleLabel(group.group_role) }}｜{{ group.group_name }}<small>{{ group.dataset_name }}</small></th></tr></thead>
-          <tbody><tr v-for="(result,index) in pagedResults" :key="result.index ?? index" :class="{'result-error':result.error}">
+          <tbody><template v-for="(result,index) in pagedResults" :key="result.index ?? index">
+          <tr class="query-result-row" :class="{'result-error':result.error, 'query-expanded':expandedQuery===result.index, 'query-alt':index%2}">
             <td><input type="checkbox" :checked="isRerunSelected(result)" :disabled="running" @change="setRerunSelected(result,$event.target.checked)"></td>
             <td>{{ resultPageOffset+index+1 }}</td>
-            <td class="multi-case-cell"><strong>{{ result.case_id || result.item_id }}</strong><div>{{ result.query }}</div><div class="err" v-if="result.alignment_warnings?.length">{{ result.alignment_warnings.join('；') }}</div><div class="err" v-if="result.error">{{ result.error }}</div></td>
-            <td><div>{{ result.evaluation_strategy || '—' }}</div><div>{{ result.input_image_count || result.frame_count || 0 }} 张</div><div>总耗时 {{ result.duration_s!=null ? formatProgressElapsed(result.duration_s) : '—' }}</div><frame-preview :task-id="taskId" :item-index="Number(result.index)"></frame-preview><div v-if="result.failure_stage" class="err">失败阶段：{{ result.failure_stage }}</div><button v-if="!running" type="button" class="result-action-button" @click="rerunOne(result)">重跑 Case</button></td>
+            <td class="multi-case-cell"><strong>{{ result.case_id || result.item_id }}</strong>
+              <div><button class="query-detail-link" type="button" :aria-expanded="expandedQuery===result.index" @click="toggleQuery(result)">{{ result.query || '查看详情' }}</button></div>
+              <div class="err" v-if="result.alignment_warnings?.length">{{ result.alignment_warnings.join('；') }}</div><div class="err" v-if="result.error">{{ result.error }}</div></td>
+            <td><div>{{ result.evaluation_strategy || '—' }}</div><div>{{ result.input_image_count || result.frame_count || 0 }} 张</div><div>总耗时 {{ result.duration_s!=null ? formatProgressElapsed(result.duration_s) : '—' }}</div><div v-if="result.failure_stage" class="err">失败阶段：{{ result.failure_stage }}</div><button v-if="!running" type="button" class="result-action-button" @click="rerunOne(result)">重跑 Case</button></td>
             <td v-for="group in multiGroupColumns" :key="'cell-'+group.group_id" class="multi-result-cell">
               <template v-if="multiGroupResult(result,group.group_id)">
                 <div><strong>correctness：</strong>{{ multiGroupResult(result,group.group_id).correctness || '—' }}</div>
@@ -1338,7 +1355,14 @@
                 <div class="err" v-if="multiGroupResult(result,group.group_id).error">{{ multiGroupResult(result,group.group_id).error }}</div>
               </template><span v-else>—</span>
             </td>
-          </tr></tbody>
+          </tr>
+          <tr v-if="expandedQuery===result.index" class="query-detail-row">
+            <td :colspan="4+multiGroupColumns.length">
+              <query-detail :task-id="taskId" :row="result" :position="resultPageOffset+index"
+                :total="filteredResults.length" v-model:tab="detailTab" @move="moveQuery" @collapse="expandedQuery=null"></query-detail>
+            </td>
+          </tr>
+          </template></tbody>
         </table>
       </div>
       <div class="pagination" v-if="filteredResults.length">
@@ -1399,14 +1423,14 @@
         <span v-if="hasConversationResults" class="result-count">同一会话按轮次相邻展示，分页不拆分会话。</span>
       </div>
       <div class="result-table-wrap">
-        <table class="grid results compact-results" :style="{ width: resultTableWidth + 'px' }">
+        <table class="grid results compact-results" :class="{'operation-result-grid':isOperationBatch}" :style="{ width: resultTableWidth + 'px' }">
           <colgroup>
             <col style="width:42px">
             <col style="width:48px">
             <col v-for="c in resultCols" :key="'col-'+c.key" :style="{ width: columnWidth(c) + 'px' }">
-            <col v-if="isVideoMode" :style="{ width: resultActionWidths.video + 'px' }">
-            <col v-if="isVideoMode" :style="{ width: resultActionWidths.frames + 'px' }">
-            <col v-if="isVideoMode" :style="{ width: resultActionWidths.trace + 'px' }">
+            <col v-if="showResourceColumns" :style="{ width: resultActionWidths.video + 'px' }">
+            <col v-if="showResourceColumns" :style="{ width: resultActionWidths.frames + 'px' }">
+            <col v-if="showResourceColumns" :style="{ width: resultActionWidths.trace + 'px' }">
             <col :style="{ width: resultActionWidths.rerun + 'px' }">
           </colgroup>
           <thead>
@@ -1421,9 +1445,9 @@
                 :class="{'result-frozen-column':isFrozenResultColumn(c),'result-frozen-edge':mode==='operation' && c.key==='query'}"
                 :style="frozenResultColumnStyle(c,columnIndex)"
               >{{ c.label }}</th>
-              <th v-if="isVideoMode">原视频</th>
-              <th v-if="isVideoMode">抽帧结果</th>
-              <th v-if="isVideoMode">轨迹数据（JSON）</th>
+              <th v-if="showResourceColumns">原视频</th>
+              <th v-if="showResourceColumns">抽帧结果</th>
+              <th v-if="showResourceColumns">轨迹数据（JSON）</th>
               <th>操作</th>
             </tr>
           </thead>
@@ -1436,7 +1460,7 @@
                   <span v-if="resultConversationHeading(r).visible < resultConversationHeading(r).total">（其余轮次尚未完成或未匹配当前筛选）</span>
                 </td>
               </tr>
-              <tr :class="{'result-error':r.error}">
+              <tr class="query-result-row" :class="{'result-error':r.error, 'query-expanded':expandedQuery===r.index, 'query-alt':i%2}">
                 <td class="result-select-column" :class="{'result-frozen-column':mode==='operation'}" :style="mode==='operation' ? {left:'0px'} : {}">
                   <input type="checkbox" :checked="isRerunSelected(r)" :disabled="running" @change="setRerunSelected(r, $event.target.checked)">
                 </td>
@@ -1487,28 +1511,28 @@
                       </div>
                     </dialog>
                   </div>
-                  <div
-                    v-else
-                    class="cell-clamp"
+                  <button v-else-if="c.key==='query' && ['operation','operation_multi_group'].includes(mode) && taskId"
+                    type="button" class="query-detail-link cell-clamp" :aria-expanded="expandedQuery===r.index" @click="toggleQuery(r)">{{ r.query || '查看详情' }}</button>
+                  <div v-else class="cell-clamp"
                     :class="{'cell-full': c.key==='item_id', 'cell-center': c.rubricDim || ['correctness','winner','total','used_search','truncated','arbitrated','agree','bidirectional_consistent','frame_count'].includes(c.key), 'cell-na': c.rubricDim && isNA(r, c.rubricDim)}"
                   >{{ cell(r, c) }}</div>
                   <small v-if="c.key==='item_id' && resultTurnLabel(r)" class="result-turn-label">{{ resultTurnLabel(r) }}</small>
                 </td>
-                <td v-if="isVideoMode" class="row-export-cell">
+                <td v-if="showResourceColumns" class="row-export-cell">
                   <div v-for="(video,videoIndex) in itemVideoLinks(r)" :key="videoIndex" class="row-video-item">
                     <span v-if="video.label" class="row-video-label">{{ video.label }}</span>
                     <a v-if="video.url" :href="video.url" :target="video.remote ? '_blank' : null" rel="noopener noreferrer" class="result-action-button">{{ video.remote ? '打开链接' : '下载' }}</a>
                     <span v-else>—</span>
                   </div>
                 </td>
-                <td v-if="isVideoMode" class="row-export-cell">
+                <td v-if="showResourceColumns" class="row-export-cell">
                   <div class="row-frame-actions">
                     <frame-preview :task-id="taskId" :item-index="Number(r.index)"></frame-preview>
                     <a v-if="itemArtifactUrl(r, 'frames_zip')" :href="itemArtifactUrl(r, 'frames_zip')" class="result-action-button">下载</a>
                     <span v-else>—</span>
                   </div>
                 </td>
-                <td v-if="isVideoMode" class="row-export-cell">
+                <td v-if="showResourceColumns" class="row-export-cell">
                   <span v-if="loadedTaskOptions.execution_mode==='extract_only'">待评估</span>
                   <a v-else-if="itemArtifactUrl(r, 'judge_calls')" :href="itemArtifactUrl(r, 'judge_calls')" class="result-action-button">下载</a>
                   <span v-else>—</span>
@@ -1518,10 +1542,16 @@
                   <span v-else>—</span>
                 </td>
               </tr>
+              <tr v-if="isOperationBatch && expandedQuery===r.index" class="query-detail-row">
+                <td :colspan="resultCols.length+3">
+                  <query-detail :task-id="taskId" :row="r" :position="resultPageOffset+i"
+                    :total="filteredResults.length" v-model:tab="detailTab" @move="moveQuery" @collapse="expandedQuery=null"></query-detail>
+                </td>
+              </tr>
               <tr v-if="resultWarnings(r).length" class="result-warning-detail">
                 <td colspan="99">
                   <div v-for="(warning,warningIndex) in resultWarnings(r)" :key="'result-warning-'+warningIndex">
-                    ⚠️ 抽帧警告：{{ warning }}
+                    ⚠️ {{ warning.includes('回答长图') ? '图片警告' : '抽帧警告' }}：{{ warning }}
                   </div>
                 </td>
               </tr>

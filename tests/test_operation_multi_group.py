@@ -288,3 +288,6 @@ def test_multi_group_exports_horizontal_and_long_views(tmp_path: Path) -> None:
     with zipfile.ZipFile(archive) as zf:
         manifest = [json.loads(line) for line in zf.read("manifest.jsonl").decode().splitlines()]
     assert [row["group_id"] for row in manifest] == ["a", "b"]
+    archive = write_frames_zip(snapshot, tmp_path / "group-b.zip", item_indexes={0}, group_index=1)
+    with zipfile.ZipFile(archive) as zf:
+        assert [json.loads(line)["group_id"] for line in zf.read("manifest.jsonl").splitlines()] == ["b"]

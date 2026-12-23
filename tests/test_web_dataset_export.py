@@ -57,6 +57,8 @@ def _snapshot(project: Path) -> dict:
                     "耗时": 4.5,
                     "context": "设置页已打开",
                     "answer": "已打开设置",
+                    "picture_path": "data/answer.png",
+                    "picture_obs_url": "https://example.test/answer.png",
                     "custom_field": "kept",
                 },
                 "video_path": str(video_1),
@@ -163,6 +165,8 @@ def test_export_keeps_source_fields_paths_and_input_alignment(
         "attachment_url_domain",
         "attachment_url_ip",
         "answer",
+        "picture_path",
+        "picture_obs_url",
         "correctness",
         "issue_types",
         "need_review_cate",
@@ -194,6 +198,8 @@ def test_export_keeps_source_fields_paths_and_input_alignment(
     assert user_results[0]["attachment_url_domain"] == "https://image.example.test/one.png"
     assert user_results[0]["attachment_url_ip"] == "http://192.0.2.11/one.png"
     assert user_results[0]["answer"] == "已打开设置"
+    assert user_results[0]["picture_path"] == "data/answer.png"
+    assert user_results[0]["picture_obs_url"] == "https://example.test/answer.png"
     assert user_results[0]["correctness"] == "ok"
     assert user_results[0]["issue_types"] == ""
     assert user_results[0]["rationale"] == "画面显示设置页已打开。"
