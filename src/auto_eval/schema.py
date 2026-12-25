@@ -40,6 +40,7 @@ class OperationTurn(BaseModel):
     answer: str = ""
     context: str | None = None
     user_profile_snapshot: str | dict | None = None
+    user_profile_snapshot_picture: str | None = None
     expected_result: str | None = None
     query_images: list[str] = Field(default_factory=list)
     picture_path: str | None = None
@@ -58,6 +59,7 @@ class EvalItem(BaseModel):
     question: str
     context: str | None = None  # 可选背景/多模态描述
     user_profile_snapshot: str | dict | None = None
+    user_profile_snapshot_picture: str | None = None
     expected_result: str | None = None
     has_ref: bool = True
     reference: str | None = None  # ⚠️ 仅元评测使用，禁止进入作答/盲评
@@ -68,6 +70,7 @@ class EvalItem(BaseModel):
     trace: str | None = None  # 被测 agent 的推理/工具轨迹（仅过程盲评使用）
     media: list[str] = Field(default_factory=list)  # 任务类评测：录屏/图片本地路径（裁判抽帧后以 image_url 多图盲评）
     query_images: list[str] = Field(default_factory=list)  # 用户随 query 提供的图片；与录屏证据严格隔离
+    profile_images: list[list[str]] = Field(default_factory=list)  # 每张画像图的有序切片
     answer_images: list[str] = Field(default_factory=list)  # 当前轮回答截图切片
     turns: list[OperationTurn] = Field(default_factory=list)
     evaluation_scope: Literal["single", "conversation", "latest_turn"] = "single"

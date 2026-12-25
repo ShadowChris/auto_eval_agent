@@ -13,7 +13,9 @@ from auto_eval.judges.ensemble import aggregate_operation_scores
 from auto_eval.judges.operation_fields import QUERY_ALIGNMENT_ISSUE
 from auto_eval.judges.rubric_judge import RubricJudge
 from auto_eval.judges.skill_router import SkillRouter
-from auto_eval.operation_personalization import parse_personalization, personal_inputs, personalization_labels
+from auto_eval.operation_personalization import (
+    aggregate_personalization, parse_personalization, personal_inputs, personalization_labels, profile_picture_urls,
+)
 from auto_eval.schema import EvalItem
 from auto_eval.table_dataset import convert_table
 from auto_eval.web.history import (
@@ -58,10 +60,11 @@ def test_optional_inputs_and_table_aliases(tmp_path, column):
 def test_round_isolation():
     rows = [{"id": str(n), "query": "点餐", "video_path": "a.mp4", "session_group": "g",
              "turn_index": n, "task_start_time": n * 5, "task_end_time": n * 5 + 3} for n in (0, 1)]
-    rows[0].update(用户画像="素食", metadata={"GT": "选素餐"})
+    rows[0].update(用户画像="素食", metadata={"GT": "选素餐", "user_profile_snapshot_picture": "https://test/a"})
     items, errors = parse_jsonl("\n".join(map(json.dumps, rows)), "operation")
     assert not errors
     assert items[0]["expected_result"] == "选素餐"
+    assert items[0]["user_profile_snapshot_picture"] == "https://test/a"
     assert not personal_inputs(items[1])
 
 
@@ -114,6 +117,9 @@ async def test_personalized_verdict_and_ordinary_prompt():
         assert prompts[-1][0].count(label) == 3
     assert '"local_source_citation":' in prompts[-1][0] and "锁链图标" in prompts[-1][0]
     assert "右侧留白就是未标注" in prompts[-1][0]
+    assert "文件列表卡视为文件引用" in prompts[-1][0]
+    assert "文件名或内容明确不符的卡片视为没有对应引用" in prompts[-1][0]
+    assert "同一份本机数据多次提及只需标一次" in prompts[-1][0]
     assert "遮挡、截断或模糊导致无法定档才返回 null" in prompts[-1][0]
     assert "被遮挡的类型不算未标注" in prompts[-1][0]
     score = await run("operation-v1.1", user_profile_snapshot={"口味": "清淡"}, expected_result="选素餐")
@@ -158,7 +164,8 @@ def test_personal_inputs_in_history_and_comparison_without_scores():
             {"id": "a", "query": "点餐"},
             {"id": "b", "query": "选早餐", "source_data": {
                 "id": "b", "query": "选早餐",
-                "metadata": {"GT": "豆浆", "user_profile_snapshot": profile}}},
+                "metadata": {"GT": "豆浆", "user_profile_snapshot": profile,
+                             "user_profile_snapshot_picture": "https://test/a;https://test/b"}}},
         ],
         "results": [{"index": i, "correctness": "ok", "rationale": "已完成"} for i in range(2)],
     }
@@ -166,6 +173,7 @@ def test_personal_inputs_in_history_and_comparison_without_scores():
         item = snapshot_payload(snapshot, compact=compact)["items"][1]
         assert item["expected_result"] == "豆浆"
         assert item["user_profile_snapshot"] == profile
+        assert item["user_profile_snapshot_picture"] == "https://test/a;https://test/b"
     assert jsonl_export_rows(snapshot)[1]["expected_result"] == "豆浆"
     book = load_workbook(BytesIO(build_xlsx(snapshot)))
     for name in ("逐题结果", "评估结果"):
@@ -175,6 +183,7 @@ def test_personal_inputs_in_history_and_comparison_without_scores():
         assert sheet.cell(2, pos).value in (None, "")
         assert sheet.cell(3, pos).value == "豆浆"
         assert json.loads(sheet.cell(3, pos + 1).value) == profile
+        assert sheet.cell(3, pos + 2).value == "https://test/a;https://test/b"
     base = operation_comparison_batch(snapshot, include_source_data=True)
     snapshot["items"].reverse()
     snapshot["items"][0]["expected_result"] = "牛奶"
@@ -184,6 +193,78 @@ def test_personal_inputs_in_history_and_comparison_without_scores():
     assert [sheet.cell(4, c.column).value for c in sheet[2] if c.value == "expected_result"] == ["豆浆", "牛奶"]
     assert [json.loads(sheet.cell(4, c.column).value) for c in sheet[2]
             if c.value == "user_profile_snapshot"] == [profile, profile]
+    assert [sheet.cell(4, c.column).value for c in sheet[2]
+            if c.value == "user_profile_snapshot_picture"] == ["https://test/a;https://test/b"] * 2
+
+
+def test_profile_picture_import_and_validation(tmp_path):
+    field = "user_profile_snapshot_picture"
+    urls = "https://test/a; https://test/b；https://test/a;"
+    assert profile_picture_urls(urls) == ["https://test/a", "https://test/b"]
+    assert not personal_inputs({field: " ; ； "})
+    path = tmp_path / "pictures.csv"
+    path.write_text(f"序号,query,video_path,{field}\n1,点餐,a.mp4,{urls}\n", encoding="utf8")
+    items, errors = parse_jsonl(json.dumps(convert_table(path, project_root=tmp_path).rows[0]), "operation")
+    assert not errors and items[0][field] == urls
+    api_row = {"id": "p", "query": "点餐", "source_line": 3, "metadata": {field: urls},
+               "_profile_images": [["internal.jpg"]]}
+    exported = jsonl_export_rows({"mode": "operation", "items": [api_row], "results": []})[0]
+    assert exported[field] == urls and exported["source_line"] == 3
+    assert "_profile_images" not in exported
+    validate_conversation_snapshot(items, {"evaluation_snapshot": standard_snapshot("operation-v1.1")})
+    with pytest.raises(ValueError, match="不支持用户预制图片"):
+        validate_conversation_snapshot(items, {"evaluation_snapshot": standard_snapshot("operation-v1.0")})
+
+
+@pytest.mark.asyncio
+async def test_profile_images_only_and_mixed_inputs(tmp_path, monkeypatch):
+    from PIL import Image
+    from auto_eval.web import answer_images
+    from auto_eval.web.runner import _to_evalitem
+
+    def resolve(url, **kwargs):
+        if "bad" in url:
+            raise ValueError(url)
+        path = tmp_path / "temp.png"
+        Image.new("RGB", (100, 100), "red" if url.endswith("a") else "blue").save(path)
+        return path
+
+    monkeypatch.setattr(answer_images, "resolve_operation_query_image_path", resolve)
+    field = "user_profile_snapshot_picture"
+    row = {"id": "p", "category": "operation", "query": "点餐", "metadata": {
+        field: "https://test/a;https://test/bad;https://test/b"}}
+    notices = answer_images.prepare_profile_images(row, personal_inputs(row), runs_dir=tmp_path)
+    assert len(notices) == 1 and "第 2 张" in notices[0] and "https" not in notices[0]
+    first, second = row["_profile_images"]
+    assert first != second
+    row.update(query_images=first, _answer_image={"tiles": second}, frames=first)
+
+    class Client:
+        persona = "终端用户"
+        cfg = SimpleNamespace(name="judge", persona="end_user")
+
+        async def complete(self, system, user, **kw):
+            assert "用户预制图片与文字画像合并理解" in system
+            assert "https://test/" not in user
+            assert ("素食" in user) == bool(row.get("user_profile_snapshot"))
+            assert kw["user_image_roles"] == ["query_image", "profile_image", "profile_image",
+                                              "answer_image", "recording_frame"]
+            assert kw["user_image_refs"] == first + first + second + second + first
+            data = {"task_type": "simple", "rubric": {"操作完成度": 5, "步骤正确性": 5},
+                    "correctness": "ok", "issue_types": [], "is_low_level": "no",
+                    "rationale": "完成", "personalization": ratings()}
+            return SimpleNamespace(content=json.dumps(data), rounds=1, used_search=False,
+                                   tool_trace=[], search_queries=[], truncated=False)
+
+    cfg = load_config(Path("config"))
+    judge = RubricJudge(Client(), cfg.domain_skills["operation"].rubrics, skill_router=SkillRouter(cfg.domain_skills))
+    for text in ("", "素食"):
+        row["user_profile_snapshot"] = text
+        score = await judge.score(_to_evalitem(row, 0, operation=True), "agent", "完成", eval_mode="operation")
+        assert score.personalization
+    with pytest.raises(ValueError, match="全部读取失败"):
+        answer_images.prepare_profile_images(row, {field: "https://test/bad"}, runs_dir=tmp_path)
+    assert "_profile_images" not in row
 
 
 def test_personal_rates_exclude_null_and_failed_rows():
@@ -213,7 +294,37 @@ def test_overall_excludes_citation_and_handles_missing_scores(satisfaction, expe
         assert labels["local_source_citation"] == "nok"
 
 
-def test_historical_two_dimension_scores_and_new_citation_exports():
+def test_citation_skip_uses_satisfaction_not_overall_and_excludes_from_stats():
+    key = "local_source_citation"
+    raw = ratings(1)
+    raw[key] = {"score": 5, "reason": "有文件列表卡"}
+    skipped = parse_personalization(raw)
+    assert skipped[key]["score"] is None and "不评分" in skipped[key]["reason"]
+    assert raw[key]["score"] == 5
+    assert aggregate_personalization([SimpleNamespace(personalization=raw)], False) == skipped
+    raw.pop(key)
+    assert parse_personalization(raw) == skipped
+    assert parse_personalization(raw, citation=False) == raw
+    valid = ratings(5)
+    valid["privacy"]["score"] = 1
+    valid[key] = {"score": 3, "reason": "文件列表卡已标，日历未标"}
+    rows = [{"index": i, "correctness": "ok", "personalization": parse_personalization(score)}
+            for i, score in enumerate((skipped, valid))]
+    snapshot = {"mode": "operation", "items": [{"id": str(i), "query": "资料"} for i in range(2)],
+                "results": rows}
+    overall, citation = summarize_operation_results(rows)["personalization_metrics"]
+    assert overall["count"] == 2 and overall["nok_rate"] == 1
+    assert citation["count"] == 1 and citation["pok_rate"] == 1
+    first, second = jsonl_export_rows(snapshot)
+    assert first["evaluation"][key] is None
+    assert second["evaluation"][key] == "pok"
+    exported = export_rows(snapshot)["评估结果"][0]
+    assert not exported["有据可依-本机来源"]
+    assert "不评分" in exported["理由_有据可依-本机来源"]
+
+
+def test_historical_two_dimension_scores_and_existing_citation_exports():
+    """旧历史保留原判，新任务在解析和汇总阶段应用跳过规则。"""
     old = ratings(5)
     old.pop("local_source_citation")
     assert parse_personalization(old, citation=False) == old

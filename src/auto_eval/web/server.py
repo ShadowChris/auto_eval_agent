@@ -45,7 +45,7 @@ from ..media import extract_scene_keyframes as extract_visual_keyframes, probe_d
 from ..operation_keyframes import extract_scene_keyframes
 from ..paths import RUNS_DIR
 from ..query_images import answer_image_fields, attachment_image_fields
-from ..operation_personalization import personal_inputs
+from ..operation_personalization import personal_inputs, profile_picture_urls
 from ..report.operation import OPERATION_REPORT_ASSETS, build_operation_report_html
 from ..table_dataset import convert_table
 from ..llm_stream import ProviderStreamError, build_openai_client, stream_chat_completion
@@ -683,6 +683,8 @@ def _append_new_item_preview(item: dict, position: int, key: str) -> dict:
         "query": str(_append_preview_value(item, "query", "question") or ""),
         "context": str(_append_preview_value(item, "context") or ""),
         **({"has_profile": True} if "user_profile_snapshot" in personal else {}),
+        **({"profile_count": len(profile_picture_urls(personal["user_profile_snapshot_picture"]))}
+           if "user_profile_snapshot_picture" in personal else {}),
         **({"expected_result": personal["expected_result"]} if "expected_result" in personal else {}),
         "video_path": str(_append_preview_value(item, "video_path") or ""),
         "query_images": query_images,
@@ -3468,12 +3470,21 @@ def api_export_item(
         )
 
     video_item = item
-    if group_index is not None and format in {"answer_image", "answer_download", "answer_tile", "video", "video_preview", "video_download", "frames", "frames_zip"}:
+    if group_index is not None and format in {"profile_tile", "answer_image", "answer_download", "answer_tile", "video", "video_preview", "video_download", "frames", "frames_zip"}:
         variants = item.get("group_variants") or []
         if not 0 <= group_index < len(variants):
             raise HTTPException(404, "数据组不存在")
         video_item = variants[group_index].get("item") or {}
         stem += f"_group{group_index + 1}"
+
+    if format == "profile_tile":
+        tiles = [path for group in video_item.get("_profile_images") or [] for path in group]
+        if 0 <= image_index < len(tiles):
+            path = Path(tiles[image_index]).resolve()
+            if (path.is_relative_to((RUNS_DIR / "profile_images").resolve())
+                    and path.suffix == ".jpg" and path.name.startswith("part_") and path.is_file()):
+                return FileResponse(path, media_type="image/jpeg")
+        raise HTTPException(404, "用户预制图片不存在")
 
     if format in {"answer_image", "answer_download", "answer_tile"}:
         archive = video_item.get("_answer_image") or {}

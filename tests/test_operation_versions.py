@@ -60,7 +60,7 @@ def test_web_catalog_has_both_real_extractors_and_structured_standard():
         LEGACY_KEYFRAME_VERSION: "2026-09-29",
     }
     assert {entry["id"]: entry["updated_at"] for entry in catalog["standards"]} == {
-        DEFAULT_STANDARD_VERSION: "2026-12-22",
+        DEFAULT_STANDARD_VERSION: "2026-12-25",
         "operation-v1.0": "2026-11-25",
     }
     assert {entry["id"]: entry["name"] for entry in catalog["keyframes"]} == {
@@ -75,7 +75,7 @@ def test_web_catalog_has_both_real_extractors_and_structured_standard():
     response = client.get(f"/api/operation/versions/standards/{DEFAULT_STANDARD_VERSION}")
     assert response.status_code == 200
     detail = response.json()
-    assert detail["updated_at"] == "2026-12-22"
+    assert detail["updated_at"] == "2026-12-25"
     assert detail["policy"]["expected_result_rules"]
     assert detail["personalization_labels"] == {"1": "nok", "3": "pok", "5": "ok"}
     dimensions = detail["policy"]["personalization_dimensions"]

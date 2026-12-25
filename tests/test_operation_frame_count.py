@@ -102,6 +102,10 @@ def test_web_result_table_displays_frame_count_in_both_execution_modes():
     assert.equal(cell({index:0}, inputs[0]), '');
     assert.equal(cell({index:1}, inputs[0]), '选素餐');
     assert.deepEqual(JSON.parse(cell({item_id:'b'}, inputs[1])), {口味:'清淡'});
+    items.value = [{id:'a', user_profile_snapshot_picture:'https://test/a;https://test/b'}];
+    const picture = resultCols.value.find(c => c.key === 'user_profile_snapshot_picture');
+    assert.equal(picture.label, '用户预制图片');
+    assert.equal(cell({index:0}, picture), 'https://test/a;https://test/b');
     mode.value = 'single';
     assert(!resultCols.value.some(c => c.personalInput));
     assert(!resultCols.value.some(c => c.key === 'frame_count'));

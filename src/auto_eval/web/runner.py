@@ -21,7 +21,7 @@ from pathlib import Path
 from ..analysis.operation_statistics import summarize_operation_results
 from ..paths import RUNS_DIR
 from ..query_images import answer_image_fields
-from .answer_images import prepare_answer_image
+from .answer_images import prepare_answer_image, prepare_profile_images
 from ..config import AppConfig
 from ..dataset import to_prompt
 from ..judges import (
@@ -168,6 +168,7 @@ def _to_evalitem(item: dict, idx: int, *, operation: bool = False) -> EvalItem:
         category=item.get("category", "default"),
         trace=item.get("trace"),
         media=item.get("media") or [],
+        profile_images=item.get("_profile_images", []) if operation else [],
         answer_images=(item.get("_answer_image") or {}).get("tiles", []) if operation else [],
         query_images=item.get("query_images") or [],
         turns=item.get("turns") or [],
@@ -1088,14 +1089,29 @@ async def _run(
                 if last_error is None and task.mode == "operation" and not extract_only:
                     for number, row in enumerate(frame_items(item_dict), 1):
                         row.pop("_answer_image", None)
-                        if not answer_image_fields(row) or row.get("prepare_error"):
+                        row.pop("_profile_images", None)
+                        if row.get("prepare_error"):
+                            continue
+                        prefix = f"第 {number} 组：" if item_dict.get("group_variants") else ""
+                        try:
+                            inputs = personal_inputs(row)
+                            if inputs.get("user_profile_snapshot_picture"):
+                                notices = await asyncio.to_thread(prepare_profile_images, row, inputs, runs_dir=RUNS_DIR)
+                                image_warnings.extend(prefix + notice for notice in notices)
+                        except ValueError as exc:
+                            if item_dict.get("group_variants"):
+                                row["prepare_error"] = str(exc)
+                                continue
+                            last_error = exc
+                            preparation_failure_stage = "input_validation"
+                            break
+                        if not answer_image_fields(row):
                             continue
                         policy = (snapshot or {}).get("operation_skill", {}).get("operation_policy") or {}
                         if snapshot and not policy.get("answer_image_rules"):
                             warnings = ["当前评估标准不支持回答长图，已忽略"]
                         else:
                             warnings = await asyncio.to_thread(prepare_answer_image, row, runs_dir=RUNS_DIR)
-                        prefix = f"第 {number} 组：" if item_dict.get("group_variants") else ""
                         image_warnings.extend(prefix + warning for warning in warnings)
                 if last_error is None and extract_only:
                     rows = frame_items(item_dict)

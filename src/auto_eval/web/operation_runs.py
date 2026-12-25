@@ -42,6 +42,8 @@ def validate_conversation_snapshot(items: list[dict], options: dict) -> None:
                 if row.get("input_error"):
                     continue
                 inputs = personal_inputs(row)
+                if "user_profile_snapshot_picture" in inputs and not rules.get("profile_image_rules"):
+                    raise ValueError("当前历史标准不支持用户预制图片，请使用最新 v1.1 新建评估集")
                 if "user_profile_snapshot" in inputs and not rules.get("personalization_rules"):
                     raise ValueError("当前评估标准不支持个性化输入，请选择 operation-v1.1 或更新版本新建评估")
                 legacy = rules.get("personalization_rules") and not rules.get("personalization_dimensions")

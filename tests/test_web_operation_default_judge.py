@@ -70,5 +70,5 @@ def test_operation_results_show_issue_types_and_low_level_fields() -> None:
     assert '{ key: "need_review_cate", label: "需复核类别" }' in app_js
     assert "function resultWarnings(result)" in app_js
     assert 'v-if="resultWarnings(r).length" class="result-warning-detail"' in index_html
-    assert "warning.includes('回答长图') ? '图片警告' : '抽帧警告'" in index_html
+    assert "warning.includes('预制图片')) ? '图片警告' : '抽帧警告'" in index_html
     assert "tr.result-warning-detail td" in style_css

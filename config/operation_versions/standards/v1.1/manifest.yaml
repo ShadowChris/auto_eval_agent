@@ -1,9 +1,11 @@
 id: operation-v1.1
 name: v1.1
-updated_at: 2026-12-22
+updated_at: 2026-12-25
 previous: operation-v1.0
-policy_hash: 045556a839a0a634d2d4a2d35b3d23ab432f0465bda2ce639f47f8e7edf9817a
+policy_hash: 010f92d2d8a5e25aa25e33a758dd8562bdfe3d9a7065cffa434d1b3dc15320cd
 changes:
+  - 文件列表卡计为文件引用，同类来源只需标注一次；满足度为 nok 时跳过本机来源评分。
+  - 用户预制图片可独立或与文字画像共同触发个性化评估。
   - 可选回答长图用于验收最终交付和引用标记，可补充核验用户原话，不替代录屏操作证据。
   - 新增有据可依-本机来源评分，满足度与隐私保护合成个性化综合评估。
   - 预期结果独立验收，仅用户画像启用个性化评分，按 1、3、5 分档展示。

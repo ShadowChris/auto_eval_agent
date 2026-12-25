@@ -1261,6 +1261,8 @@ def _aligned_results(snapshot: dict, results: list[dict]) -> list[dict]:
 
 _RUNTIME_ITEM_FIELDS = {
     "_answer_image",
+    "_profile_images",
+    "source_line",  # 接口批跑无 source_data 时由系统生成，导出时单独写入
     "frames",
     "frame_count",
     "media",

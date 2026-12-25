@@ -1,4 +1,4 @@
-"""将最终回答截图归档并按阅读顺序切片，不参与录屏帧编号。"""
+"""预制图片和最终回答截图分别归档并按阅读顺序切片，不参与录屏帧编号。"""
 import hashlib
 import shutil
 import tempfile
@@ -6,6 +6,7 @@ import threading
 from pathlib import Path
 
 from ..paths import PROJECT_ROOT, RUNS_DIR
+from ..operation_personalization import profile_picture_urls
 from ..query_images import answer_image_fields
 from .operation_media import resolve_operation_query_image_path
 
@@ -13,10 +14,9 @@ _SLOTS = threading.BoundedSemaphore(2)
 _HEIGHT, _STEP, _LIMIT = 1600, 1440, 8
 
 
-def _archive(path: Path, runs_dir: Path) -> dict:
+def _archive(path: Path, root: Path) -> dict:
     from PIL import Image, ImageOps
 
-    root = runs_dir / "answer_images"
     root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=root) as temp:
         original = Path(temp) / ("original" + path.suffix.lower())
@@ -44,6 +44,30 @@ def _archive(path: Path, runs_dir: Path) -> dict:
         return {"original": str(target / original.name), "tiles": sorted(map(str, target.glob("part_*.jpg")))}
 
 
+def prepare_profile_images(item: dict, inputs: dict, *, base_dir: Path = PROJECT_ROOT, runs_dir: Path = RUNS_DIR) -> list[str]:
+    """画像图片只保留本轮有效切片；异常提示不回显签名链接。"""
+    item.pop("_profile_images", None)
+    urls = profile_picture_urls(inputs.get("user_profile_snapshot_picture"))
+    warnings, images = [], []
+    for index, url in enumerate(urls, 1):
+        try:
+            if not url.lower().startswith(("http://", "https://")):
+                raise ValueError("非 HTTP(S) 链接")
+            with _SLOTS:
+                path = resolve_operation_query_image_path(url, base_dir=base_dir)
+                try:
+                    images.append(_archive(path, runs_dir / "profile_images")["tiles"])
+                finally:
+                    path.unlink(missing_ok=True)
+        except Exception as exc:
+            warnings.append(f"用户预制图片第 {index} 张读取失败（{type(exc).__name__}）")
+    if images:
+        item["_profile_images"] = images
+    elif urls and not inputs.get("user_profile_snapshot"):
+        raise ValueError("用户预制图片全部读取失败且无文字画像，请检查链接后重跑")
+    return warnings
+
+
 def prepare_answer_image(item: dict, *, base_dir: Path = PROJECT_ROOT, runs_dir: Path = RUNS_DIR) -> list[str]:
     item.pop("_answer_image", None)
     fields = answer_image_fields(item)
@@ -59,7 +83,7 @@ def prepare_answer_image(item: dict, *, base_dir: Path = PROJECT_ROOT, runs_dir:
             with _SLOTS:
                 path = resolve_operation_query_image_path(value, base_dir=base_dir)
                 try:
-                    item["_answer_image"] = {**_archive(path, runs_dir), "source": key}
+                    item["_answer_image"] = {**_archive(path, runs_dir / "answer_images"), "source": key}
                 finally:
                     if remote:
                         path.unlink(missing_ok=True)

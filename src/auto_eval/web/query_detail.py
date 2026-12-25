@@ -9,13 +9,17 @@ def query_detail(snapshot: dict, index: int) -> dict:
     # 只允许预览本题已登记的媒体。历史重跑可能使用了不同文件。
     frames = {}
     answers = {}
+    profiles = {}
     resources = []
     variants = item.get("group_variants") or [{"item": item}]
     for group, variant in enumerate(variants):
         source = variant.get("item") or {}
+        suffix = f"&group_index={group}" if item.get("group_variants") else ""
+        tiles = [path for image in source.get("_profile_images") or [] for path in image]
+        for n, path in enumerate(tiles):
+            profiles[str(path)] = f"{base}/export?format=profile_tile&image_index={n}{suffix}"
         archive = source.get("_answer_image") or {}
         for n, path in enumerate(archive.get("tiles") or []):
-            suffix = f"&group_index={group}" if item.get("group_variants") else ""
             answers[str(path)] = f"{base}/export?format=answer_tile&image_index={n}{suffix}"
         resources.append({
             **({"answer_source": archive["source"]} if archive.get("source") else {}),
@@ -45,7 +49,7 @@ def query_detail(snapshot: dict, index: int) -> dict:
         call["media"] = []
         for n, path in enumerate(record.get("image_refs") or []):
             role = roles[n] if n < len(roles) else "recording_frame"
-            label, urls = {"query_image": ("用户图片", images), "answer_image": ("回答截图", answers)}.get(
+            label, urls = {"profile_image": ("用户预制图", profiles), "query_image": ("用户图片", images), "answer_image": ("回答截图", answers)}.get(
                 role, ("录屏帧", frames)
             )
             call["media"].append({
