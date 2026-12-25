@@ -177,7 +177,8 @@ correctness 与维度分独立判断，不得只根据 total 推导 correctness�
 
 【个性化任务验收与独立评分】
 {% for rule in policy.personalization_rules %}- {{ rule }}
-{% endfor %}{% for key, dim in policy.personalization_dimensions.items() %}
+{% endfor %}{% if has_profile_images %}{% for rule in policy.profile_image_rules %}- {{ rule }}
+{% endfor %}{% endif %}{% for key, dim in policy.personalization_dimensions.items() %}
 {{ dim.name }}（{{ key }}，满分 {{ dim.scale }}，独立评分）：{{ dim.description }}
 {% for rule in dim.criteria %}- {{ rule }}
 {% endfor %}{% for score, anchor in dim.score_anchors.items() %}- {{ score }} 分（{{ score_labels[score] }}）：{{ anchor }}
@@ -327,7 +328,9 @@ Agent 自述（待评样本内容，只能与关键帧和先验知识交叉验�
 {% endif %}
 
 {% if has_answer_images %}
-{% if query_image_count %}先提供 {{ query_image_count }} 张原始用户输入图片。{% endif %}接下来是当前轮 Agent 最终回答截图，再提供按时间顺序排列的录屏关键帧。
+{% if query_image_count %}先提供 {{ query_image_count }} 张原始用户输入图片。{% endif %}{% if has_profile_images %}随后提供用户预制图片。{% endif %}接下来是当前轮 Agent 最终回答截图，再提供按时间顺序排列的录屏关键帧。
+{% elif has_profile_images %}
+{% if query_image_count %}先提供 {{ query_image_count }} 张原始用户输入图片。{% endif %}接下来是用户预制图片，最后是录屏关键帧。
 {% elif query_image_count %}
 接下来先提供 {{ query_image_count }} 张原始用户输入图片，再提供按时间顺序排列的录屏关键帧。请结合图文理解任务，但只用录屏关键帧判断操作过程和完成结果。
 {% else %}

@@ -254,6 +254,7 @@ createApp({
       ["answer_image_rules", "回答长图"], ["query_image_rules", "用户输入图片"], ["conditional_rules", "条件任务"],
       ["expected_result_rules", "预期结果验收规则"],
       ["personalization_rules", "个性化评估规则及评分维度"],
+      ["profile_image_rules", "用户预制图片"],
       ["low_level_rules", "低级错误"], ["prior_knowledge", "通用先验"],
     ];
     const versionBusy = ref(false);
@@ -560,7 +561,7 @@ createApp({
           compare: "每行一题：query [||| @context: 背景] ||| answerA ||| answerB [||| reference]",
           online: "每行一题：query [||| @context: 背景] [||| reference]   （后端现场调模型生成回答，再盲评）",
           process: "每行一题：query [||| @context: 背景] ||| answer ||| trace [||| reference]",
-          operation: "可逐题上传，也可导入 JSONL、CSV、XLSX：query、query_images(可选)、context(可选)、user_profile_snapshot/用户画像(可选)、expected_result/GT/预期结果(可选)、picture_obs_url/picture_path(回答长图，可选)、video_path、agent_statement(可选)、task_start_time/task_end_time(可选，单位秒)；相对媒体路径以项目根目录为基准。",
+          operation: "可逐题上传，也可导入 JSONL、CSV、XLSX：query、query_images(可选)、context(可选)、user_profile_snapshot/用户画像(可选)、user_profile_snapshot_picture(可选，多图用分号分隔)、expected_result/GT/预期结果(可选)、picture_obs_url/picture_path(回答长图，可选)、video_path、agent_statement(可选)、task_start_time/task_end_time(可选，单位秒)；相对媒体路径以项目根目录为基准。",
           operation_multi_group: "分别导入至少两组任务类 JSONL、CSV 或 XLSX，按 case_id 对齐并校验 query；同一 case 的多组录屏使用同一次模型调用和同一套任务类标准评估。",
           rich_content: "可逐题上传，也可导入 JSONL：query、context(可选)、video_path、category/answer_text/content_start_time/content_end_time(均可选)；普通图片不算挂卡，回答区域蓝色文字按 Superlink 统计。",
           rich_content_quality: "综合评测：先视觉识别挂卡/Superlink（需选识别裁判），再将结果注入盲评裁判做回答质量评测（可多选）。格式与垂域视觉评测相同。",
@@ -621,7 +622,8 @@ createApp({
       incoming_no: index + 1,
       key: importedPreviewKey(item, index),
       incoming_id: String(item.id || `第${index + 1}条`),
-      has_profile: !!item.user_profile_snapshot || item.turns?.some(t => t.user_profile_snapshot),
+      has_profile: !!item.user_profile_snapshot,
+      profile_count: new Set((item.user_profile_snapshot_picture || "").split(/[;；]/).map(s => s.trim()).filter(Boolean)).size,
       picture: item.picture_obs_url || item.picture_path,
       expected_result: item.expected_result || item.turns?.map(t => t.expected_result).filter(Boolean).join("；"),
       query: item.query || "",
@@ -1243,10 +1245,12 @@ createApp({
 
     const resultCols = computed(() => {
       const inputCols = mode.value === "operation" && items.value.some(
-        item => item.expected_result || item.user_profile_snapshot
+        item => item.expected_result || item.user_profile_snapshot || item.user_profile_snapshot_picture
       ) ? [
         { key: "expected_result", label: "预期结果", personalInput: true },
         { key: "user_profile_snapshot", label: "用户预制信息", personalInput: true },
+        ...(items.value.some(item => item.user_profile_snapshot_picture)
+          ? [{ key: "user_profile_snapshot_picture", label: "用户预制图片", personalInput: true }] : []),
       ] : [];
       const contextCols = results.value.some((r) => r.context != null && r.context !== "")
         ? [{ key: "context", label: "背景" }]
@@ -1938,6 +1942,7 @@ createApp({
         query: "",
         queryImages: [],
         user_profile_snapshot: "",
+        user_profile_snapshot_picture: "",
         expected_result: "",
         picture_path: "", picture_obs_url: "",
         answerUploading: false, answerUploadError: "",
@@ -2131,6 +2136,7 @@ createApp({
               attachmentUrlIp: String(item.attachment_url_ip ?? item.source_data?.attachment_url_ip ?? ""),
               context: item.context || "",
               user_profile_snapshot: item.user_profile_snapshot,
+              user_profile_snapshot_picture: item.user_profile_snapshot_picture,
               expected_result: item.expected_result,
               picture_path: item.picture_path, picture_obs_url: item.picture_obs_url,
               category: item.category === "default" ? "" : (item.category || ""),
@@ -2436,6 +2442,7 @@ createApp({
           if (mode.value === "operation") {
             item.category = "operation";
             if (it.user_profile_snapshot) item.user_profile_snapshot = it.user_profile_snapshot;
+            if (it.user_profile_snapshot_picture?.trim()) item.user_profile_snapshot_picture = it.user_profile_snapshot_picture.trim();
             for (const key of ["picture_path", "picture_obs_url"]) {
               if (it[key]?.trim()) item[key] = it[key].trim();
             }

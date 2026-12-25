@@ -8,7 +8,7 @@ from typing import Any
 
 from ..operation_personalization import DISPLAY_COLUMNS, personal_input_values
 
-PERSONAL_INPUT_COLUMNS = ("expected_result", "user_profile_snapshot")
+PERSONAL_INPUT_COLUMNS = ("expected_result", "user_profile_snapshot", "user_profile_snapshot_picture")
 
 
 def operation_display_inputs(item: dict[str, Any]) -> dict[str, Any]:

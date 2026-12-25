@@ -193,6 +193,7 @@ class OperationPolicy(BaseModel):
     single_turn_scope_rules: list[str] = Field(default_factory=list)
     multi_turn_rules: list[str] = Field(default_factory=list)
     multi_turn_evaluation_scope: Literal["conversation", "latest_turn"] = "conversation"
+    profile_image_rules: list[str] = Field(default_factory=list)
     answer_image_rules: list[str] = Field(default_factory=list)
     query_image_rules: list[str] = Field(default_factory=list)
     evidence_rules: list[str] = Field(default_factory=list)

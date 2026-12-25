@@ -12,7 +12,13 @@ DISPLAY_COLUMNS = (OVERALL, DIMENSIONS[CITATION], f"理由_{DIMENSIONS[CITATION]
     col for name in BASE_DIMENSIONS.values() for col in (name, f"理由_{name}")
 )
 INPUT_FIELDS = {"user_profile_snapshot": ("user_profile_snapshot", "user_profile", "用户画像", "用户信息"),
+                "user_profile_snapshot_picture": ("user_profile_snapshot_picture",),
                 "expected_result": ("expected_result", "GT", "预期结果")}
+
+
+def profile_picture_urls(value: str | None) -> list[str]:
+    """按输入顺序读取画像链接，忽略空项和重复链接。"""
+    return list(dict.fromkeys(part.strip() for part in (value or "").replace("；", ";").split(";") if part.strip()))
 
 
 def personal_input_values(row: dict, *, fallback: dict | None = None) -> dict:
@@ -28,6 +34,8 @@ def personal_input_values(row: dict, *, fallback: dict | None = None) -> dict:
         value = next((src[field] for src in sources for field in fields if field in src), None)
         if isinstance(value, str):
             value = value.strip()
+            if key == "user_profile_snapshot_picture" and not profile_picture_urls(value):
+                continue
         if value is None or value == "" or value == {}:
             continue
         result[key] = value
@@ -43,9 +51,19 @@ def personal_inputs(row: dict) -> dict:
     return result
 
 
+def _skip_citation(scores: dict) -> bool:
+    """基于满足度而非综合分决定是否跳过；保留模型原始输出供复核。"""
+    if (scores.get("satisfaction") or {}).get("score") != 1:
+        return False
+    scores[CITATION] = {"score": None, "reason": "个性化满足度为 nok，本机来源不评分"}
+    return True
+
+
 def parse_personalization(data: Any, *, citation: bool = True) -> dict:
     result = {}
     for key in (DIMENSIONS if citation else BASE_DIMENSIONS):
+        if key == CITATION and _skip_citation(result):
+            continue
         entry = data.get(key) if isinstance(data, dict) else None
         if not isinstance(entry, dict) or "score" not in entry:
             raise ValueError(f"缺少 personalization.{key}.score")
@@ -71,6 +89,8 @@ def aggregate_personalization(scores: list, gated: bool) -> dict | None:
             continue
         winner = Counter(v["score"] for v in votes).most_common(1)[0][0]
         result[key] = next(v for v in votes if v["score"] == winner)
+    if CITATION in result:
+        _skip_citation(result)
     return result
 
 

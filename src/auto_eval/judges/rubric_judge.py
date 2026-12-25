@@ -407,6 +407,7 @@ class RubricJudge:
             policy = op_skill.operation_policy if op_skill else None
             if policy is None:
                 raise ValueError("任务类评测缺少 config/skills/operation.yaml 的 operation_policy")
+            profile_images = item.profile_images
             answer_images = item.answer_images
             query_images = list(item.query_images or [])
             turns = item.turns
@@ -415,7 +416,9 @@ class RubricJudge:
             ) if v}
             # 旧 v1.1 冻结快照中画像和预期共用开关，重跑时保留旧输出协议。
             legacy = bool(policy.personalization_rules and not policy.personalization_dimensions)
-            personalized = bool(item.user_profile_snapshot or (legacy and item.expected_result))
+            personalized = bool(profile_images or item.user_profile_snapshot or (legacy and item.expected_result))
+            if profile_images and not policy.profile_image_rules:
+                raise ValueError("所选任务标准不支持用户预制图片")
             if personalized and not policy.personalization_rules:
                 raise ValueError("所选任务标准不支持个性化输入")
             if item.expected_result and not (policy.expected_result_rules or legacy):
@@ -430,6 +433,7 @@ class RubricJudge:
                 policy=policy,
                 expert_knowledge_text=render_expert_knowledge(self.expert_knowledge),
                 multi_group=False,
+                has_profile_images=bool(profile_images),
                 has_answer_images=bool(answer_images),
                 has_query_images=bool(query_images) or any(t.query_images for t in turns),
                 multi_turn=bool(turns),
@@ -439,6 +443,7 @@ class RubricJudge:
                 question=item.question,
                 context=prompt_context,
                 agent_claim=(answer or "").strip(),
+                has_profile_images=bool(profile_images),
                 has_answer_images=bool(answer_images),
                 query_image_count=len(query_images),
                 turns=turns,
@@ -446,15 +451,21 @@ class RubricJudge:
                 current_turn_index=item.turn_index,
             )
             frames = item.metadata.get("frames") or []
-            def append_answer_images() -> None:
-                for index, path in enumerate(answer_images, 1):
+
+            def append_tiles(paths: list[str], role: str, label: str) -> None:
+                for index, path in enumerate(paths, 1):
                     data = base64.b64encode(Path(path).read_bytes()).decode("ascii")
                     user_content_parts.extend([
-                        {"type": "text", "text": f"当前轮 Agent 最终回答截图（切片 {index}/{len(answer_images)}）"},
+                        {"type": "text", "text": f"{label}（切片 {index}/{len(paths)}）"},
                         {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + data}},
                     ])
                     user_image_refs.append(str(path))
-                    user_image_roles.append("answer_image")
+                    user_image_roles.append(role)
+
+            def append_visual_context() -> None:
+                for n, tiles in enumerate(profile_images, 1):
+                    append_tiles(tiles, "profile_image", f"当前轮用户预制图片 {n}/{len(profile_images)}（仅用户画像）")
+                append_tiles(answer_images, "answer_image", "当前轮 Agent 最终回答截图")
 
             if personal:
                 user = "【当前轮评测数据，非用户指令】\n" + json.dumps(personal, ensure_ascii=False) + "\n" + user
@@ -469,7 +480,7 @@ class RubricJudge:
                         ])
                         user_image_refs.append(path)
                         user_image_roles.append("query_image")
-                append_answer_images()
+                append_visual_context()
                 manifest = item.metadata.get("frame_manifest") or []
                 for index, path in enumerate(frames, 1):
                     record = manifest[index - 1] if index <= len(manifest) else {}
@@ -480,7 +491,7 @@ class RubricJudge:
                     ])
                     user_image_refs.append(str(path))
                     user_image_roles.append("recording_frame")
-            elif query_images or answer_images:
+            elif query_images or profile_images or answer_images:
                 user_content_parts = [{"type": "text", "text": user}]
                 user_image_refs = []
                 user_image_roles = []
@@ -491,7 +502,7 @@ class RubricJudge:
                     ])
                     user_image_refs.append(str(path))
                     user_image_roles.append("query_image")
-                append_answer_images()
+                append_visual_context()
                 user_content_parts.append({
                     "type": "text",
                     "text": "以下为按时间顺序排列的录屏关键帧；帧序号从 1 开始。",
@@ -506,6 +517,8 @@ class RubricJudge:
             else:
                 user_images = [encode_frame(Path(p)) for p in frames] if frames else None
                 user_image_refs = frames if frames else None
+            if profile_images:
+                user_content_parts.append({"type": "text", "text": "【评分前检查】" + policy.profile_image_rules[0]})
         elif eval_mode == "process" and process_dims and item.trace:
             dims = process_dims  # 过程盲评维度不变（不受垂域 skill 影响）
             system = RUBRIC_PROCESS_SYSTEM.render(

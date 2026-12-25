@@ -154,7 +154,7 @@ def _group(rows: list[dict], *, parent: dict | None = None, fallback_id: str = "
             turn_index=index, source_data=_source(row), **times,
             source_line=row.get("source_line"),
         )
-        turns.append(turn.model_dump(exclude={"user_profile_snapshot", "expected_result", *ANSWER_IMAGE_FIELDS} - turn.model_fields_set))
+        turns.append(turn.model_dump(exclude={*INPUT_FIELDS, *ANSWER_IMAGE_FIELDS} - turn.model_fields_set))
     result.update({
         "id": conversation_id, "conversation_id": conversation_id,
         "case_id": result.get("case_id", conversation_id), "turns": turns,

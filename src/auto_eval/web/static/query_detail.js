@@ -86,7 +86,7 @@ export const QueryDetail = {
               <p>{{ call?.provider_name || row.judge_provider }} · {{ call?.model || row.judge_model }} · {{ call?.latency_s ?? result.latency_s ?? '—' }} 秒</p>
               <p>评估标准：{{ call?.standard_version || row.standard_version || '—' }}　抽帧版本：{{ call?.keyframe_version || row.keyframe_version || '—' }}</p>
               <p v-if="call?.request_id" class="hint">请求 ID：{{ call.request_id }}</p>
-              <template v-for="(value,label) in {'背景':data?.inputs.context || row.context,'预期结果':data?.inputs.expected_result,'用户预制信息':data?.inputs.user_profile_snapshot,'Agent 自述':call?.answer || data?.inputs.answer || row.answer,'错误信息':row.error}">
+              <template v-for="(value,label) in {'背景':data?.inputs.context || row.context,'预期结果':data?.inputs.expected_result,'用户预制信息':data?.inputs.user_profile_snapshot,'用户预制图片':data?.inputs.user_profile_snapshot_picture,'Agent 自述':call?.answer || data?.inputs.answer || row.answer,'错误信息':row.error}">
                 <template v-if="value"><h4>{{ label }}</h4><pre>{{ text(value) }}</pre></template>
               </template>
             </template>
@@ -95,7 +95,7 @@ export const QueryDetail = {
                 <summary>{{ label }} · {{ text(value).length }} 字符</summary>
                 <button @click="copy(value)">复制</button><pre>{{ text(value) || '未记录' }}</pre>
               </details>
-              <h4>用户图片、回答截图与关键帧 · {{ media.length }} 张</h4>
+              <h4>用户图片、预制图、回答截图与关键帧 · {{ media.length }} 张</h4>
               <div class="detail-media">
                 <button v-for="(m,i) in media" :key="i" :disabled="!m.url" @click="preview(i)">
                   <img v-if="m.url" loading="lazy" :src="m.url" alt="图片不可用">
