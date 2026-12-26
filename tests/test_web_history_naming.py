@@ -103,6 +103,30 @@ def test_history_lists_saved_versions_without_guessing_legacy_values(tmp_path, m
     assert "keyframe_version" not in by_id["other"]
 
 
+def test_historical_dates_match_exact_revision_without_rewriting_history(tmp_path, monkeypatch):
+    monkeypatch.setattr(history, "HISTORY_DIR", tmp_path)
+    digest = "d9a6c3994a0c24a5168161522ab97b19864d0fb1c3dd91200333cf37eff9a7e6"
+    options = {"keyframe_version": "hybrid-state-v4.13", "standard_version": "operation-v1.1",
+               "evaluation_snapshot": {"policy_hash": digest}}
+    data = {"task_id": "old", "mode": "operation", "status": "done", "options": options}
+    path = tmp_path / "old.json"
+    original = json.dumps(data)
+    path.write_text(original)
+    info = history.list_snapshots()[0]["version_info"]
+    assert info["operation-v1.1"]["updated_at"] == "2026-12-22"
+    assert info["keyframe-v1.1"]["updated_at"] == "2026-11-19"
+    assert history.list_snapshots_page()[0][0]["version_info"] == info
+    assert history.snapshot_payload(data, compact=True)["version_info"] == info
+    assert path.read_text() == original
+    options["evaluation_snapshot"]["policy_hash"] = "unknown"
+    assert "operation-v1.1" not in history.snapshot_payload(data)["version_info"]
+    del options["evaluation_snapshot"]
+    data["results"] = [{"index": 0, "policy_hash": digest}]
+    assert history.snapshot_payload(data)["version_info"] == info
+    data["results"].append({"index": 1, "policy_hash": "other"})
+    assert "operation-v1.1" not in history.snapshot_payload(data)["version_info"]
+
+
 def test_history_note_api_updates_task_and_persists(monkeypatch):
     task = Task(
         id="note-task",

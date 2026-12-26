@@ -2629,7 +2629,7 @@ createApp({
       }
       appendPreviewing.value = false;
       taskId.value = d.task_id;
-      loadedTaskOptions.value = { ...body.options, ...d.operation_versions };
+      loadedTaskOptions.value = { ...body.options, ...d.operation_versions, version_info: d.version_info };
       forkKeyframeVersion.value = loadedTaskOptions.value.keyframe_version || "";
       forkStandardVersion.value = loadedTaskOptions.value.standard_version || "";
       eventCursor.value = 0;
@@ -4059,7 +4059,11 @@ createApp({
         progressPage.value = 1;
         barChartRefs.value = [];
         const options = d.options || {};
-        loadedTaskOptions.value = options;
+        loadedTaskOptions.value = {
+          ...options, version_info: d.version_info || options.version_info,
+          standard_version: d.standard_version || options.standard_version,
+          keyframe_versions: d.keyframe_versions || options.reused_keyframe_versions,
+        };
         if (hasSearchSettings.value) selectedSearchProviderId.value = options.search_provider_id || "";
         forkKeyframeVersion.value = options.keyframe_version || "";
         forkStandardVersion.value = options.standard_version || "";
@@ -4794,10 +4798,22 @@ createApp({
       return `跟随默认（${operationVersionLabelById(kind, id) || "读取中"}）`;
     }
 
+    function historyVersionLabel(item, kind, id) {
+      if (!id) return "未记录";
+      const entry = operationVersions.value[kind].find(v => v.id === id || v.aliases?.includes(id));
+      const saved = item.version_info?.[id] || item.version_info?.[entry?.id];
+      return saved ? operationVersionLabel(saved) : (entry?.name || id);
+    }
+
+    function historyStandardVersionLabel(item) {
+      return item.execution_mode === "extract_only" ? "未执行"
+        : historyVersionLabel(item, "standards", item.standard_version);
+    }
+
     function historyKeyframeVersionLabel(item) {
       const reused = item.execution_mode === "evaluate_only";
       const ids = !reused && item.keyframe_version ? [item.keyframe_version] : (item.keyframe_versions || []);
-      const label = [...new Set(ids.map(id => operationVersionLabelById("keyframes", id)).filter(Boolean))].join(" / ");
+      const label = [...new Set(ids.map(id => historyVersionLabel(item, "keyframes", id)))].join(" / ");
       return reused ? `复用 · ${label || "版本未记录"}` : (label || "未记录");
     }
 
@@ -4950,7 +4966,7 @@ createApp({
       batchDefaults, batchSaving, batchMessage, saveBatchDefaults, restoreBatchDefaults, isOperationBatch,
       executionMode, versionBusy, versionName, versionScope, versionPanelOpen, versionMode,
       operationVersions, selectedKeyframeVersion, selectedStandardVersion, forkKeyframeVersion, forkStandardVersion,
-      operationVersionLabel, operationVersionLabelById, defaultOperationVersionLabel, historyKeyframeVersionLabel,
+      operationVersionLabel, operationVersionLabelById, defaultOperationVersionLabel, historyKeyframeVersionLabel, historyStandardVersionLabel,
       versionDefaultsDraft, viewedStandard, standardDetails, standardRuleSections, versionDefaultsBusy,
       versionCatalogMessage, versionCatalogError, openOperationVersions, showStandard, saveOperationVersionDefaults,
       versionModes, selectedVersionMode, activeTaskItemCount, selectedVersionItemCount,

@@ -106,6 +106,7 @@ from .operation_versions import (
     canonical_keyframe_version,
     current_version_defaults,
     get_keyframe_version,
+    history_version_info,
     list_versions,
     pin_operation_versions,
     save_version_defaults,
@@ -1889,6 +1890,7 @@ async def api_eval(req: EvalReq):
         "operation_versions": {
             key: task.options[key] for key in ("keyframe_version", "standard_version") if key in task.options
         },
+        **({"version_info": task.options.get("version_info", {})} if task.mode == "operation" else {}),
         "append_id": (task.active_append or {}).get("append_id"),
         "merge_summary": merge_summary if append_task is not None else None,
     }
@@ -3131,6 +3133,9 @@ async def api_operation_fork(task_id: str, req: OperationForkReq):
         )
         if req.action == "reuse_frames":
             options["reused_keyframe_versions"] = await asyncio.to_thread(frame_algorithm_versions, items, RUNS_DIR)
+            options["version_info"].update(history_version_info(
+                source.get("options") or {}, options["reused_keyframe_versions"], None,
+            ))
         validate_conversation_snapshot(items, options)
     except (ValueError, KeyError, OSError) as exc:
         raise HTTPException(422, f"无法新建版本：{exc}") from exc

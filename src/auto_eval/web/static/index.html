@@ -105,7 +105,7 @@
             <td v-if="!factHistoryScope">
               <template v-if="h.mode==='operation'">
                 <div>抽帧：{{ historyKeyframeVersionLabel(h) }}</div>
-                <div>标准：{{ h.execution_mode==='extract_only' ? '未执行' : (operationVersionLabelById('standards', h.standard_version) || '未记录') }}</div>
+                <div>标准：{{ historyStandardVersionLabel(h) }}</div>
               </template>
               <span v-else>—</span>
             </td>
@@ -1270,8 +1270,8 @@
         </table>
       </div>
     </div>
-    <p v-if="['operation','operation_multi_group'].includes(mode) && taskId && (loadedTaskOptions.keyframe_version || loadedTaskOptions.standard_version)" class="hint">
-      抽帧：{{ operationVersionLabelById('keyframes', loadedTaskOptions.keyframe_version) || '复用已有帧' }} · 标准：{{ operationVersionLabelById('standards', loadedTaskOptions.standard_version) || '未运行评估' }}
+    <p v-if="['operation','operation_multi_group'].includes(mode) && taskId && (loadedTaskOptions.keyframe_version || loadedTaskOptions.keyframe_versions?.length || loadedTaskOptions.standard_version)" class="hint">
+      抽帧：{{ historyKeyframeVersionLabel(loadedTaskOptions) }} · 标准：{{ historyStandardVersionLabel(loadedTaskOptions) }}
     </p>
     <div v-if="['operation','operation_multi_group'].includes(mode) && taskId && !running" class="task-actions">
       <p v-if="loadedTaskOptions.source_task_id" class="hint">来源任务：<a href="#" @click.prevent="loadHistoryTask(loadedTaskOptions.source_task_id)">{{ loadedTaskOptions.source_dataset_name || loadedTaskOptions.source_task_id }}</a></p>
