@@ -86,6 +86,26 @@ def test_web_catalog_has_both_real_extractors_and_structured_standard():
     assert detail["policy_hash"] == standard_snapshot(DEFAULT_STANDARD_VERSION)["policy_hash"]
 
 
+def test_pinned_version_info_overrides_client_and_survives_catalog_change(bundles):
+    options = pin_operation_versions({"version_info": {"forged": {}}})
+    info = options["version_info"]
+    assert set(info) == {DEFAULT_STANDARD_VERSION, DEFAULT_KEYFRAME_VERSION}
+    assert info[DEFAULT_STANDARD_VERSION]["policy_hash"] == options["evaluation_snapshot"]["policy_hash"]
+    assert info[DEFAULT_KEYFRAME_VERSION]["params_hash"]
+    for kind in ("standards", "keyframes"):
+        path = operation_versions.BUNDLE_ROOT / kind / "v1.1" / "manifest.yaml"
+        data = yaml.safe_load(path.read_text())
+        data.update(name="changed", updated_at="2030-01-01")
+        path.write_text(yaml.safe_dump(data))
+    operation_versions._manifests.cache_clear()
+    assert pin_operation_versions({})["version_info"][DEFAULT_STANDARD_VERSION]["updated_at"] == "2030-01-01"
+    restored = operation_versions.history_version_info(options, [DEFAULT_KEYFRAME_VERSION], DEFAULT_STANDARD_VERSION)
+    for entry in restored.values():
+        assert entry["name"] == "v1.1"
+        assert entry["updated_at"] != "2030-01-01"
+    assert restored == info
+
+
 def test_defaults_are_persisted_and_dont_change_existing_task_options():
     client = TestClient(server.app)
     first = pin_operation_versions({"execution_mode": "full", "evaluation_snapshot": {"fake": True}})
@@ -128,9 +148,11 @@ def test_saved_legacy_default_and_legacy_requests_are_normalized(historical, can
 
 def test_stage_modes_pin_only_versions_they_use():
     prepare = pin_operation_versions({"execution_mode": "extract_only", "standard_version": DEFAULT_STANDARD_VERSION})
+    assert set(prepare["version_info"]) == {DEFAULT_KEYFRAME_VERSION}
     assert prepare["keyframe_version"] == DEFAULT_KEYFRAME_VERSION
     assert "standard_version" not in prepare and "evaluation_snapshot" not in prepare
     evaluate = pin_operation_versions({"execution_mode": "evaluate_only"})
+    assert set(evaluate["version_info"]) == {DEFAULT_STANDARD_VERSION}
     assert "keyframe_version" not in evaluate and evaluate["standard_version"] == DEFAULT_STANDARD_VERSION
     with pytest.raises(ValueError, match="沿用实际归档帧"):
         pin_operation_versions({"execution_mode": "evaluate_only", "keyframe_version": DEFAULT_KEYFRAME_VERSION})

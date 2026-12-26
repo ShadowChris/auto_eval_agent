@@ -54,6 +54,17 @@ def run_actions_script(assertions: str) -> None:
 
 def test_history_resolves_legacy_keyframe_labels_and_deduplicates_aliases():
     run_actions_script("""
+    operationVersions.value.keyframes[0].updated_at = '2030-01-01';
+    operationVersions.value.standards = [{id:'operation-v1.1',name:'v1.1',updated_at:'2030-01-01'}];
+    const item = {standard_version:'operation-v1.1', keyframe_version:'hybrid-state-v4.13'};
+    assert.equal(historyStandardVersionLabel(item), 'v1.1');
+    item.version_info = {
+      'operation-v1.1':{name:'v1.1',updated_at:'2026-12-22'},
+      'keyframe-v1.1':{name:'v1.1',updated_at:'2026-11-19'},
+    };
+    assert.equal(historyStandardVersionLabel(item), 'v1.1 · 2026-12-22');
+    assert.equal(historyKeyframeVersionLabel(item), 'v1.1 · 2026-11-19');
+    assert.equal(operationVersionLabelById('standards', item.standard_version), 'v1.1 · 2030-01-01');
     assert.equal(historyKeyframeVersionLabel({keyframe_version:'hybrid-state-v4.13'}), 'v1.1');
     assert.equal(historyKeyframeVersionLabel({
       execution_mode:'evaluate_only', keyframe_versions:['hybrid-state-v4.13', 'keyframe-v1.1'],

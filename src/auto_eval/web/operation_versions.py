@@ -168,11 +168,49 @@ def current_version_defaults() -> OperationVersionDefaults:
     return defaults.model_copy(update={"keyframe_version": canonical_keyframe_version(defaults.keyframe_version)})
 
 
+def _version_info(kind: str, version: str) -> dict:
+    manifest, _ = _manifests(kind)[version]
+    return manifest.model_dump(
+        mode="json", exclude_none=True,
+        include={"id", "name", "updated_at", "params_hash", "policy_hash"},
+    )
+
+
+@lru_cache(maxsize=1)
+def _historical_dates() -> dict:
+    return yaml.safe_load((BUNDLE_ROOT / "historical_dates.yaml").read_text(encoding="utf-8"))
+
+
+def history_version_info(options: dict, frame_ids: list[str], standard: str | None) -> dict:
+    """只读投影；历史版本不能借用当前清单的发布日期。"""
+    saved = options.get("version_info") or {}
+    info = {}
+    for raw in frame_ids:
+        identifier = canonical_keyframe_version(raw)
+        if identifier in saved:
+            info[identifier] = saved[identifier]
+        elif legacy := _historical_dates()["keyframes"].get(identifier):
+            info[identifier] = {"id": identifier, "name": identifier.removeprefix("keyframe-"), **legacy}
+    if standard:
+        if standard in saved:
+            info[standard] = saved[standard]
+        else:
+            digest = (options.get("evaluation_snapshot") or {}).get("policy_hash")
+            updated = _historical_dates()["standards"].get(standard, {}).get(digest)
+            if updated:
+                info[standard] = {
+                    "id": standard, "name": standard.removeprefix("operation-"),
+                    "updated_at": updated, "policy_hash": digest,
+                }
+    return info
+
+
 def pin_operation_versions(options: dict) -> dict:
     """仅在提交新任务时解析默认值及快照，不信任客户端传来的快照。"""
     defaults = current_version_defaults()
     pinned = {key: value for key, value in options.items()
-              if key not in {"evaluation_snapshot", "require_keyframe_version", "reused_keyframe_versions"}}
+              if key not in {"evaluation_snapshot", "require_keyframe_version", "reused_keyframe_versions", "version_info"}}
+    pinned["version_info"] = {}
     if pinned.get("execution_mode") == "evaluate_only":
         if "keyframe_version" in pinned:
             raise ValueError("仅评估沿用实际归档帧，不能选择抽帧算法")
@@ -180,12 +218,14 @@ def pin_operation_versions(options: dict) -> dict:
         pinned["require_keyframe_version"] = "keyframe_version" in pinned
         version = get_keyframe_version(pinned.get("keyframe_version", defaults.keyframe_version))
         pinned["keyframe_version"] = version.id
+        pinned["version_info"][version.id] = _version_info("keyframes", version.id)
     if pinned.get("execution_mode") == "extract_only":
         pinned.pop("standard_version", None)
     else:
         version = pinned.get("standard_version", defaults.standard_version)
         pinned["evaluation_snapshot"] = standard_snapshot(version)
         pinned["standard_version"] = version
+        pinned["version_info"][version] = _version_info("standards", version)
     return pinned
 
 

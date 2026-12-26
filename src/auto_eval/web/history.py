@@ -43,6 +43,7 @@ from ..judges.trace_storage import (
 from ..paths import PROJECT_ROOT, RUNS_DIR
 from ..query_images import answer_image_fields
 from ..operation_conversation import conversation_export_snapshot
+from .operation_versions import history_version_info
 from .dataset_revision import (
     active_result_count,
     active_total,
@@ -342,10 +343,22 @@ def operation_history_versions(mode: str | None, options: dict, results: list[di
             if not isinstance(recorded, list) or not recorded:
                 recorded = [result.get("keyframe_version")]
             versions.update(version for version in recorded if isinstance(version, str) and version)
+    standard = None if execution == "extract_only" else options.get("standard_version")
+    if execution != "extract_only" and not (options.get("evaluation_snapshot") or {}).get("policy_hash"):
+        # 部分早期记录只在逐题结果中保留了标准信息；混用不同版本时不要猜。
+        revisions = {(r.get("standard_version") or standard, r["policy_hash"])
+                     for r in results if r.get("policy_hash")}
+        if len(revisions) == 1:
+            identifier, digest = revisions.pop()
+            if identifier and (not standard or identifier == standard):
+                standard = identifier
+                options = {**options, "evaluation_snapshot": {"policy_hash": digest}}
+    frame_ids = [keyframe_version] if keyframe_version else sorted(versions)
     return {
         "keyframe_version": keyframe_version,
         "keyframe_versions": sorted(versions),
-        "standard_version": None if execution == "extract_only" else options.get("standard_version"),
+        "standard_version": standard,
+        "version_info": history_version_info(options, frame_ids, standard),
     }
 
 
@@ -603,6 +616,7 @@ def snapshot_payload(data: dict, *, compact: bool = False) -> dict:
         "mode": data.get("mode"),
         "items": items,
         "options": data.get("options") or {},
+        **operation_history_versions(data.get("mode"), data.get("options") or {}, results),
         "status": run_state["status"],
         "results": visible_results,
         "item_progress": data.get("item_progress") or {},

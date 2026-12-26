@@ -1,0 +1,19 @@
+# 仅用于缺少版本信息快照的旧任务。来自 Git 中各版 manifest 的 updated_at，
+# 不是提交时间或运行时间。无需在部署机上安装 Git。新任务直接保存版本信息。
+standards:
+  operation-v1.0:
+    969dec3ffa8f734958a5326d3a6e88544ce9aec247e251ea898d0ed7dbf41dd5: '2026-11-25'
+  operation-v1.1:
+    8bfe1d2afc147f7fc5e043d541e1b6a4f04a39ce129249e35df216bd35bf8dec: '2026-12-18'
+    f0840bc4bcd694af835f4c6e4dccc647983fcd57cf500ed7ea89e5f749e05c2e: '2026-12-18'
+    d9a6c3994a0c24a5168161522ab97b19864d0fb1c3dd91200333cf37eff9a7e6: '2026-12-22'
+    045556a839a0a634d2d4a2d35b3d23ab432f0465bda2ce639f47f8e7edf9817a: '2026-12-22'
+    010f92d2d8a5e25aa25e33a758dd8562bdfe3d9a7065cffa434d1b3dc15320cd: '2026-12-25'
+# 旧版抽帧 ID 及其别名在引入快照前各自只对应过一套参数和日期。
+keyframes:
+  keyframe-v1.0:
+    updated_at: '2026-09-29'
+    params_hash: 730b2e08c4690e304caa140b2e15876260e48c548af5655e8b0c8199548ce4cd
+  keyframe-v1.1:
+    updated_at: '2026-11-19'
+    params_hash: 2fdf73631ab319827584b0f5769603bf573d6379bc8a9cbac2016646841991d7
