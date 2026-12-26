@@ -108,12 +108,15 @@ async def test_operation_prompt_separates_query_image_from_recording_frames(
         async def complete(self, system, user, **kwargs):
             self.system = system
             self.kwargs = kwargs
+            personal = {"personalization": {key: {"score": None, "reason": "不适用"}
+                        for key in ("satisfaction", "privacy", "local_source_citation")}}
             return SimpleNamespace(
                 content=(
                     '<analysis>图片与录屏结果一致。</analysis>'
                     '{"task_type":"simple","rubric":{"操作完成度":5,'
                     '"步骤正确性":5},"total":5,"correctness":"ok",'
-                    '"issue_types":[],"is_low_level":"no","rationale":"已完成"}'
+                    '"issue_types":[],"is_low_level":"no","rationale":"已完成"'
+                    + ("," + json.dumps(personal)[1:] if "personalization" in system else "}")
                 ),
                 rounds=1,
                 used_search=False,
@@ -193,13 +196,26 @@ async def test_operation_prompt_separates_query_image_from_recording_frames(
     with Image.open(tiles[0]) as first, Image.open(tiles[-1]) as last:
         assert first.size == (1080, 1600) and last.size == (1080, 220)
     await judge.score(_to_evalitem(row, 0, operation=True), "agent", "", eval_mode="operation")
+    assert "【Agent 最终回答截图】" not in client.system
+    assert client.kwargs["user_image_roles"] == ["query_image", "recording_frame"]
+    assert client.kwargs["user_image_refs"] == [str(query_image), str(frame_1)]
+    row["user_profile_snapshot"] = "偏好步行"
+    prepared = row.pop("_answer_image")
+    await judge.score(_to_evalitem(row, 0, operation=True), "agent", "", eval_mode="operation")
+    assert "personalization" in client.system
+    assert "【Agent 最终回答截图】" not in client.system
+    assert "对每个来源优先检查回答截图" not in client.system
+    row["_answer_image"] = prepared
+    await judge.score(_to_evalitem(row, 0, operation=True), "agent", "", eval_mode="operation")
+    assert "对每个来源优先检查回答截图" in client.system
+    assert "补充核验后仍无法确认完整用户原话" in client.system
     assert "截图不能替代录屏" in client.system
     assert "录屏遮挡或裁切是缺证而非冲突" in client.system
     assert "录屏已明确冲突时不得覆盖" in client.system
-    assert "补充核验后仍无法确认完整用户原话" in client.system
+    assert "两处均无完整原话或原话冲突则核验失败" in client.system
     assert client.kwargs["user_image_roles"] == ["query_image", *(["answer_image"] * 3), "recording_frame"]
     assert client.kwargs["user_image_refs"] == [str(query_image), *tiles, str(frame_1)]
-    assert "personalization" not in client.system
+    assert "personalization" in client.system
 
 
 def test_answer_picture_fallback_and_preview(tmp_path, monkeypatch):
@@ -260,7 +276,7 @@ def test_answer_picture_per_turn_and_csv(tmp_path):
 
 @pytest.mark.asyncio
 async def test_answer_picture_runner_preserves_recording_on_failure(tmp_path, monkeypatch):
-    from auto_eval.web import runner
+    from auto_eval.web import answer_images, runner
     from auto_eval.web.operation_versions import standard_snapshot
 
     monkeypatch.setattr(runner, "RUNS_DIR", tmp_path / "runs")
@@ -277,18 +293,54 @@ async def test_answer_picture_runner_preserves_recording_on_failure(tmp_path, mo
 
     monkeypatch.setattr(runner, "_eval_one", evaluate)
     image = _image(tmp_path / "answer.png")
+    downloads = []
+    resolve = answer_images.resolve_operation_query_image_path
+
+    def fake_resolve(value, **kwargs):
+        if not value.startswith("https://"):
+            return resolve(value, **kwargs)
+        downloads.append(value)
+        return _image(tmp_path / Path(value).name)
+
+    monkeypatch.setattr(answer_images, "resolve_operation_query_image_path", fake_resolve)
+    prepared_ids = []
+    prepare = runner.prepare_answer_image
+
+    def track_prepare(item, **kwargs):
+        prepared_ids.append(item["id"])
+        return prepare(item, **kwargs)
+
+    monkeypatch.setattr(runner, "prepare_answer_image", track_prepare)
     rows = [server._normalize_single_operation_item({
-        "id": str(n), "query": "打开设置", "video_path": "a.mp4", "metadata": {"picture_path": str(path)}
+        "id": str(n), "query": "打开设置", "video_path": "a.mp4",
+        "metadata": {"picture_path": str(path), "user_profile_snapshot": "偏好大字体"}
     }) for n, path in enumerate((image, tmp_path / "missing.png"))]
+    rows.extend(server._normalize_single_operation_item({
+        "id": str(n), "query": "打开设置", "video_path": "a.mp4", "metadata": extras
+    }) for n, extras in enumerate((
+        {"picture_path": str(image)},
+        {"GT": "进入设置", "picture_path": str(tmp_path / "missing.png")},
+        {"picture_obs_url": "https://example.invalid/unused.png"},
+        {"user_profile_snapshot": "偏好大字体", "picture_obs_url": "  "},
+        {"user_profile_snapshot_picture": "https://example.invalid/profile.png",
+         "picture_obs_url": "https://example.invalid/reply.png"},
+    ), 2))
     task = runner.Task(id="answer-image", mode="operation", items=rows, options={
         "concurrency": 1, "evaluation_snapshot": standard_snapshot("operation-v1.1"),
     })
     await runner._run(task, load_config(Path("config")))
+    assert sorted(prepared_ids) == ["0", "1", "6"]
+    assert downloads == ["https://example.invalid/profile.png", "https://example.invalid/reply.png"]
+    assert seen[6].profile_images and seen[6].answer_images
     assert len(seen[0].answer_images) == 1 and not seen[1].answer_images
     assert all(item.metadata["frames"] == ["kf.jpg"] for item in seen.values())
     results = {row["index"]: row for row in task.results}
     assert results[1]["correctness"] == "ok" and "未使用回答长图" in results[1]["input_warnings"][0]
     assert not results[0].get("input_warnings")
+    for index in (2, 3, 4, 5):
+        assert not seen[index].answer_images
+        assert "_answer_image" not in task.items[index]
+        assert not results[index].get("input_warnings")
 
 
 def test_query_image_upload_validates_and_returns_runtime_path(

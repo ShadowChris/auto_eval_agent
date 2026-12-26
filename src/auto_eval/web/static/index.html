@@ -259,7 +259,7 @@
                     <small v-if="row.incoming_id && row.incoming_id !== row.key">id: {{ row.incoming_id }}</small>
                   </td>
                   <td><div class="append-preview-cell" :title="row.query">{{ row.query || '—' }}</div></td>
-                  <td><div class="append-preview-cell" :title="row.context">{{ row.context || '未提供' }}</div><div v-if="row.has_profile" class="hint">已提供用户画像</div><div v-if="row.profile_count" class="hint">预制图片：{{ row.profile_count }} 张</div><div v-if="row.expected_result" class="hint">预期：{{ row.expected_result }}</div><div v-if="row.picture || row.picture_obs_url || row.picture_path" class="hint append-preview-cell">回答长图：{{ row.picture || row.picture_obs_url || row.picture_path }}</div></td>
+                  <td><div class="append-preview-cell" :title="row.context">{{ row.context || '未提供' }}</div><div v-if="row.has_profile" class="hint">已提供用户画像</div><div v-if="row.profile_count" class="hint">预制图片：{{ row.profile_count }} 张</div><div v-if="row.expected_result" class="hint">预期：{{ row.expected_result }}</div><div v-if="row.picture || row.picture_obs_url || row.picture_path" class="hint append-preview-cell">回答长图{{ row.has_profile || row.profile_count ? '' : '（无画像，不参与评估）' }}：{{ row.picture || row.picture_obs_url || row.picture_path }}</div></td>
                   <td><div class="append-preview-cell append-path-cell" :title="row.video_path">{{ row.video_path || '未提供' }}</div></td>
                   <td><div class="append-preview-cell append-path-cell" :title="formatAppendPreviewImages(row.query_images)">{{ formatAppendPreviewImages(row.query_images) }}</div><small v-if="row.attachment_url_domain || row.attachment_url_ip" class="hint" :title="formatAttachmentUrls({attachmentUrlDomain:row.attachment_url_domain,attachmentUrlIp:row.attachment_url_ip})">域名链接：{{ row.attachment_url_domain ? '已提供' : '未提供' }} · IP 备用：{{ row.attachment_url_ip ? '已提供' : '未提供' }}</small></td>
                   <td>{{ formatAppendPreviewTimeRange(row) }}</td>
@@ -370,7 +370,7 @@
         <p v-if="mode==='operation'" class="hint">支持 JSONL、CSV、XLSX。表格必需列：<strong>query</strong>，以及 <strong>id / index / 序号</strong> 至少一列。非空 id 直接复用，缺失时按 index 或序号生成。视频优先读取 <strong>video_path</strong>；没有该列时使用<strong>原文件名</strong>拼接，<strong>文件路径</strong>可选。Excel 优先读取“合并数据”工作表。</p>
         <p v-if="mode==='operation'" class="hint">video_path 支持本地路径或 HTTP/HTTPS 视频直链；开始评估时临时下载，单题评估结束后删除临时原视频。下载或视频校验失败会显示在对应题目下方。</p>
         <p v-else class="hint">示例：{"id":"rich_001","query":"北京明天天气怎么样","context":"当前地点北京","video_path":"data/rich_content/weather.mp4","category":"weather","answer_text":"北京明天晴","content_start_time":0,"content_end_time":18.5}</p>
-        <p v-if="mode==='operation'" class="hint op-optional-fields-help">可选字段：id（题号）、context（背景）、user_profile_snapshot（文字画像）、user_profile_snapshot_picture（预制图片 HTTP(S) 链接，多张用分号分隔）、expected_result / GT（预期结果）、attachment_url_domain / attachment_url_ip（同一张用户图片的域名/IP 地址）、agent_statement / answer（自述）、picture_obs_url / picture_path（回答长图，优先 HTTP(S) 地址，失败再读本地路径）、task_start_time / task_end_time（任务起止时间，单位秒）。图片域名地址优先，为空或读取失败时尝试 IP 地址；两者为空则无附件图片。不再读取 attachment_path；仍支持显式 query_images 多图和手动上传。视频及图片在开始评估时校验。多轮优先用 session_group（会话字符串）和 turn_index（从0开始的轮次）归组，同组按轮次排序；这两个字段为空时，兼容连续的 is_start/is_end（TRUE/FALSE）首尾标记。每轮必须提供完整视频中的起止秒数；每轮独立勾选、评估和重跑，自动携带截至本轮的历史 Query、Answer 和画面，仅评本轮承接要求，导出保持原始行序。</p>
+        <p v-if="mode==='operation'" class="hint op-optional-fields-help">可选字段：id（题号）、context（背景）、user_profile_snapshot（文字画像）、user_profile_snapshot_picture（预制图片 HTTP(S) 链接，多张用分号分隔）、expected_result / GT（预期结果）、attachment_url_domain / attachment_url_ip（同一张用户图片的域名/IP 地址）、agent_statement / answer（自述）、picture_obs_url / picture_path（仅个性化评估使用回答长图，优先 HTTP(S) 地址，失败再读本地路径）、task_start_time / task_end_time（任务起止时间，单位秒）。图片域名地址优先，为空或读取失败时尝试 IP 地址；两者为空则无附件图片。不再读取 attachment_path；仍支持显式 query_images 多图和手动上传。视频及图片在开始评估时校验。多轮优先用 session_group（会话字符串）和 turn_index（从0开始的轮次）归组，同组按轮次排序；这两个字段为空时，兼容连续的 is_start/is_end（TRUE/FALSE）首尾标记。每轮必须提供完整视频中的起止秒数；每轮独立勾选、评估和重跑，自动携带截至本轮的历史 Query、Answer 和画面，仅评本轮承接要求，导出保持原始行序。</p>
         <p v-if="mode==='operation'" class="hint">v1.1：预期结果用于任务验收，文字画像或预制图片任一非空即启用个性化独立评分。相关资料会发给模型，随数据集保留和导出，请先脱敏。</p>
         <div v-if="datasetImportSummary" class="summary dataset-import-summary">
           <span>格式 {{ datasetImportSummary.format }}</span>
@@ -413,7 +413,7 @@
                   <div v-if="row.input_error" class="err">输入异常（将保留为失败行）：{{ row.input_error }}</div>
                   <div v-for="warning in row.input_warnings" :key="warning" class="hint">{{ warning }}</div>
                 </td>
-                <td><div class="append-preview-cell" :title="row.context">{{ row.context || '未提供' }}</div><div v-if="row.has_profile" class="hint">已提供用户画像</div><div v-if="row.profile_count" class="hint">预制图片：{{ row.profile_count }} 张</div><div v-if="row.expected_result" class="hint">预期：{{ row.expected_result }}</div><div v-if="row.picture || row.picture_obs_url || row.picture_path" class="hint append-preview-cell">回答长图：{{ row.picture || row.picture_obs_url || row.picture_path }}</div></td>
+                <td><div class="append-preview-cell" :title="row.context">{{ row.context || '未提供' }}</div><div v-if="row.has_profile" class="hint">已提供用户画像</div><div v-if="row.profile_count" class="hint">预制图片：{{ row.profile_count }} 张</div><div v-if="row.expected_result" class="hint">预期：{{ row.expected_result }}</div><div v-if="row.picture || row.picture_obs_url || row.picture_path" class="hint append-preview-cell">回答长图{{ row.has_profile || row.profile_count ? '' : '（无画像，不参与评估）' }}：{{ row.picture || row.picture_obs_url || row.picture_path }}</div></td>
                 <td><div class="append-preview-cell append-path-cell" :title="row.video_path">{{ row.video_path || '未提供' }}</div></td>
                 <td><div class="append-preview-cell append-path-cell" :title="formatAppendPreviewImages(row.query_images)">{{ formatAppendPreviewImages(row.query_images) }}</div><small v-if="row.attachment_url_domain || row.attachment_url_ip" class="hint" :title="formatAttachmentUrls({attachmentUrlDomain:row.attachment_url_domain,attachmentUrlIp:row.attachment_url_ip})">域名链接：{{ row.attachment_url_domain ? '已提供' : '未提供' }} · IP 备用：{{ row.attachment_url_ip ? '已提供' : '未提供' }}</small></td>
                 <td>{{ formatAppendPreviewTimeRange(row) }}</td>
@@ -479,7 +479,7 @@
         <textarea v-if="mode==='operation'" v-model="entry.item.answer" rows="1" placeholder="(可选) agent 自述，如「我已设好7点闹钟」—— 用于交叉验证是否只说不做"></textarea>
         <textarea v-else v-model="entry.item.answer" rows="2" placeholder="(可选) answer_text，只辅助理解回答语义，不能证明画面中存在挂卡或蓝色链接"></textarea>
         <details v-if="mode==='operation'" class="answer-picture">
-          <summary>回答长图（可选）{{ entry.item.picture_path || entry.item.picture_obs_url ? ' · 已提供' : '' }}</summary>
+          <summary>回答长图（仅个性化评估，可选）{{ entry.item.picture_path || entry.item.picture_obs_url ? ' · 已提供' : '' }}</summary>
           <div class="op-upload">
             <label class="op-upload-btn">
               <input type="file" accept="image/jpeg,image/png,image/webp" hidden :disabled="entry.item.answerUploading"
