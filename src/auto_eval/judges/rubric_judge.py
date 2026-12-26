@@ -14,7 +14,9 @@ from ..config import RubricDim
 from ..expert_knowledge import render_expert_knowledge
 from ..llm_stream import build_openai_client, stream_chat_completion
 from ..media import encode_frame
-from ..operation_personalization import DIMENSIONS, LABELS, gate_scores, parse_personalization
+from ..operation_personalization import (
+    DIMENSIONS, LABELS, answer_images_enabled, gate_scores, has_user_profile, parse_personalization,
+)
 from ..observability import bind_chain_context, log_event
 from ..schema import EvalItem, OperationSingleScore, SingleScore
 
@@ -408,7 +410,8 @@ class RubricJudge:
             if policy is None:
                 raise ValueError("任务类评测缺少 config/skills/operation.yaml 的 operation_policy")
             profile_images = item.profile_images
-            answer_images = item.answer_images
+            has_profile = has_user_profile(item.user_profile_snapshot, profile_images)
+            answer_images = item.answer_images if answer_images_enabled(personalized=has_profile) else []
             query_images = list(item.query_images or [])
             turns = item.turns
             personal = {k: v for k, v in (
@@ -416,7 +419,7 @@ class RubricJudge:
             ) if v}
             # 旧 v1.1 冻结快照中画像和预期共用开关，重跑时保留旧输出协议。
             legacy = bool(policy.personalization_rules and not policy.personalization_dimensions)
-            personalized = bool(profile_images or item.user_profile_snapshot or (legacy and item.expected_result))
+            personalized = has_profile or bool(legacy and item.expected_result)
             if profile_images and not policy.profile_image_rules:
                 raise ValueError("所选任务标准不支持用户预制图片")
             if personalized and not policy.personalization_rules:

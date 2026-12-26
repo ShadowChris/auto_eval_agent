@@ -73,7 +73,9 @@ from .operation_runs import (
     validate_conversation_snapshot, verify_frame_item, verify_frames,
 )
 from .operation_versions import DEFAULT_KEYFRAME_VERSION, canonical_keyframe_version, is_registered_keyframe_version
-from ..operation_personalization import personal_inputs, personalization_labels
+from ..operation_personalization import (
+    answer_images_enabled, has_user_profile, personal_inputs, personalization_labels,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -1105,7 +1107,8 @@ async def _run(
                             last_error = exc
                             preparation_failure_stage = "input_validation"
                             break
-                        if not answer_image_fields(row):
+                        personalized = has_user_profile(inputs.get("user_profile_snapshot"), row.get("_profile_images"))
+                        if not answer_images_enabled(personalized=personalized) or not answer_image_fields(row):
                             continue
                         policy = (snapshot or {}).get("operation_skill", {}).get("operation_policy") or {}
                         if snapshot and not policy.get("answer_image_rules"):

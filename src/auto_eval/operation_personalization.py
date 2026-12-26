@@ -16,6 +16,16 @@ INPUT_FIELDS = {"user_profile_snapshot": ("user_profile_snapshot", "user_profile
                 "expected_result": ("expected_result", "GT", "预期结果")}
 
 
+def has_user_profile(snapshot: str | dict | None, images: list[list[str]] | None) -> bool:
+    """仅文字画像或已加载的预制图片触发个性化，GT 和回答长图不触发。"""
+    return bool(images or (snapshot.strip() if isinstance(snapshot, str) else snapshot))
+
+
+def answer_images_enabled(*, personalized: bool) -> bool:
+    """回答长图的统一开关，下载和模型输入共用。"""
+    return personalized
+
+
 def profile_picture_urls(value: str | None) -> list[str]:
     """按输入顺序读取画像链接，忽略空项和重复链接。"""
     return list(dict.fromkeys(part.strip() for part in (value or "").replace("；", ";").split(";") if part.strip()))
