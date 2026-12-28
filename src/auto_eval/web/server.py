@@ -684,8 +684,8 @@ def _append_new_item_preview(item: dict, position: int, key: str) -> dict:
         "query": str(_append_preview_value(item, "query", "question") or ""),
         "context": str(_append_preview_value(item, "context") or ""),
         **({"has_profile": True} if "user_profile_snapshot" in personal else {}),
-        **({"profile_count": len(profile_picture_urls(personal["user_profile_snapshot_picture"]))}
-           if "user_profile_snapshot_picture" in personal else {}),
+        **({"profile_count": len(profile_picture_urls(personal["user_profile_snapshot_attachments"]))}
+           if "user_profile_snapshot_attachments" in personal else {}),
         **({"expected_result": personal["expected_result"]} if "expected_result" in personal else {}),
         "video_path": str(_append_preview_value(item, "video_path") or ""),
         "query_images": query_images,

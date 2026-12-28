@@ -71,7 +71,7 @@ export const QueryDetail = {
               :resources="data.resources" :has-trace="!!data.calls.length"></query-resources>
             <select v-if="data?.calls.length" v-model="selected" aria-label="选择模型调用">
               <option v-for="(entry,i) in data.calls" :key="i" :value="i">
-                {{ i===0 ? '最新 · ' : '' }}{{ entry.attempt_no ? '重跑 '+entry.attempt_no : '首次评估' }} · {{ entry.ts }} · {{ entry.judge }} · {{ entry.model }}
+                {{ i===0 ? '最新 · ' : '' }}· {{ entry.ts }} · {{ entry.judge }} · {{ entry.model }}
               </option>
             </select>
             <nav class="row"><button v-for="(label,i) in tabs" :class="{primary:i===tab}" @click="$emit('update:tab',i)">{{ label }}</button>
@@ -86,7 +86,14 @@ export const QueryDetail = {
               <p>{{ call?.provider_name || row.judge_provider }} · {{ call?.model || row.judge_model }} · {{ call?.latency_s ?? result.latency_s ?? '—' }} 秒</p>
               <p>评估标准：{{ call?.standard_version || row.standard_version || '—' }}　抽帧版本：{{ call?.keyframe_version || row.keyframe_version || '—' }}</p>
               <p v-if="call?.request_id" class="hint">请求 ID：{{ call.request_id }}</p>
-              <template v-for="(value,label) in {'背景':data?.inputs.context || row.context,'预期结果':data?.inputs.expected_result,'用户预制信息':data?.inputs.user_profile_snapshot,'用户预制图片':data?.inputs.user_profile_snapshot_picture,'Agent 自述':call?.answer || data?.inputs.answer || row.answer,'错误信息':row.error}">
+              <template v-for="group in data?.resources || []">
+                <p v-for="file in group.profile_files || []" class="hint">
+                  {{ group.name }} · 预制附件 {{ file.index }}：{{ file.name || '未识别' }}（{{ file.type || '未知格式' }}）· {{ file.status }}
+                  <span v-if="file.chars"> · {{ file.chars }} 字符</span><span v-if="file.tiles"> · {{ file.tiles }} 张图</span>
+                  <span v-if="file.status==='成功'"> · 解析内容见 Prompt</span>
+                </p>
+              </template>
+              <template v-for="(value,label) in {'背景':data?.inputs.context || row.context,'预期结果':data?.inputs.expected_result,'用户预制信息':data?.inputs.user_profile_snapshot,'用户预制附件':data?.inputs.user_profile_snapshot_attachments,'Agent 自述':call?.answer || data?.inputs.answer || row.answer,'错误信息':row.error}">
                 <template v-if="value"><h4>{{ label }}</h4><pre>{{ text(value) }}</pre></template>
               </template>
             </template>

@@ -276,7 +276,7 @@ def test_answer_picture_per_turn_and_csv(tmp_path):
 
 @pytest.mark.asyncio
 async def test_answer_picture_runner_preserves_recording_on_failure(tmp_path, monkeypatch):
-    from auto_eval.web import answer_images, runner
+    from auto_eval.web import answer_images, profile_attachments, runner
     from auto_eval.web.operation_versions import standard_snapshot
 
     monkeypatch.setattr(runner, "RUNS_DIR", tmp_path / "runs")
@@ -303,6 +303,11 @@ async def test_answer_picture_runner_preserves_recording_on_failure(tmp_path, mo
         return _image(tmp_path / Path(value).name)
 
     monkeypatch.setattr(answer_images, "resolve_operation_query_image_path", fake_resolve)
+    def download(url, path):
+        path.write_bytes(fake_resolve(url).read_bytes())
+        return "profile.png", "image/png"
+
+    monkeypatch.setattr(profile_attachments, "_download", download)
     prepared_ids = []
     prepare = runner.prepare_answer_image
 
@@ -322,7 +327,7 @@ async def test_answer_picture_runner_preserves_recording_on_failure(tmp_path, mo
         {"GT": "进入设置", "picture_path": str(tmp_path / "missing.png")},
         {"picture_obs_url": "https://example.invalid/unused.png"},
         {"user_profile_snapshot": "偏好大字体", "picture_obs_url": "  "},
-        {"user_profile_snapshot_picture": "https://example.invalid/profile.png",
+        {"user_profile_snapshot_attachments": "https://example.invalid/profile.png",
          "picture_obs_url": "https://example.invalid/reply.png"},
     ), 2))
     task = runner.Task(id="answer-image", mode="operation", items=rows, options={

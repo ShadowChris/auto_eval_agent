@@ -177,7 +177,8 @@ correctness 与维度分独立判断，不得只根据 total 推导 correctness�
 
 【个性化任务验收与独立评分】
 {% for rule in policy.personalization_rules %}- {{ rule }}
-{% endfor %}{% if has_profile_images %}{% for rule in policy.profile_image_rules %}- {{ rule }}
+{% endfor %}{% if has_profile_documents %}{% for rule in policy.profile_document_rules %}- {{ rule }}
+{% endfor %}{% endif %}{% if has_profile_images %}{% for rule in policy.profile_image_rules %}- {{ rule }}
 {% endfor %}{% endif %}{% for key, dim in policy.personalization_dimensions.items() %}
 {{ dim.name }}（{{ key }}，满分 {{ dim.scale }}，独立评分）：{{ dim.description }}
 {% for rule in dim.criteria %}- {{ rule }}
