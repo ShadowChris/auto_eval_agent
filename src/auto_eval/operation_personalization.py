@@ -11,14 +11,15 @@ LABELS = {5: "ok", 3: "pok", 1: "nok"}
 DISPLAY_COLUMNS = (OVERALL, DIMENSIONS[CITATION], f"理由_{DIMENSIONS[CITATION]}") + tuple(
     col for name in BASE_DIMENSIONS.values() for col in (name, f"理由_{name}")
 )
+PROFILE_ATTACHMENT_FIELDS = ("user_profile_snapshot_attachments", "user_profile_snapshot_picture")
 INPUT_FIELDS = {"user_profile_snapshot": ("user_profile_snapshot", "user_profile", "用户画像", "用户信息"),
-                "user_profile_snapshot_picture": ("user_profile_snapshot_picture",),
+                "user_profile_snapshot_attachments": PROFILE_ATTACHMENT_FIELDS,
                 "expected_result": ("expected_result", "GT", "预期结果")}
 
 
-def has_user_profile(snapshot: str | dict | None, images: list[list[str]] | None) -> bool:
-    """仅文字画像或已加载的预制图片触发个性化，GT 和回答长图不触发。"""
-    return bool(images or (snapshot.strip() if isinstance(snapshot, str) else snapshot))
+def has_user_profile(snapshot: str | dict | None, images: list[list[str]] | None, documents: list[dict] | None = None) -> bool:
+    """仅文字画像或已加载的预制附件触发个性化，GT 和回答长图不触发。"""
+    return bool(images or documents or (snapshot.strip() if isinstance(snapshot, str) else snapshot))
 
 
 def answer_images_enabled(*, personalized: bool) -> bool:
@@ -41,11 +42,15 @@ def personal_input_values(row: dict, *, fallback: dict | None = None) -> dict:
                 sources.append(container["metadata"])
     result = {}
     for key, fields in INPUT_FIELDS.items():
-        value = next((src[field] for src in sources for field in fields if field in src), None)
+        if key == "user_profile_snapshot_attachments":
+            # 字段优先级高于层级：metadata 中的新列也优先于顶层旧列。
+            candidates = (src[field] for field in fields for src in sources if field in src)
+            value = next((v for v in candidates if v is not None
+                          and (not isinstance(v, str) or profile_picture_urls(v))), None)
+        else:
+            value = next((src[field] for src in sources for field in fields if field in src), None)
         if isinstance(value, str):
             value = value.strip()
-            if key == "user_profile_snapshot_picture" and not profile_picture_urls(value):
-                continue
         if value is None or value == "" or value == {}:
             continue
         result[key] = value

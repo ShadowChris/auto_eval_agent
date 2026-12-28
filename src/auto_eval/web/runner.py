@@ -21,7 +21,8 @@ from pathlib import Path
 from ..analysis.operation_statistics import summarize_operation_results
 from ..paths import RUNS_DIR
 from ..query_images import answer_image_fields
-from .answer_images import prepare_answer_image, prepare_profile_images
+from .answer_images import prepare_answer_image
+from .profile_attachments import prepare_profile_attachments
 from ..config import AppConfig
 from ..dataset import to_prompt
 from ..judges import (
@@ -171,6 +172,7 @@ def _to_evalitem(item: dict, idx: int, *, operation: bool = False) -> EvalItem:
         trace=item.get("trace"),
         media=item.get("media") or [],
         profile_images=item.get("_profile_images", []) if operation else [],
+        profile_documents=item.get("_profile_documents", []) if operation else [],
         answer_images=(item.get("_answer_image") or {}).get("tiles", []) if operation else [],
         query_images=item.get("query_images") or [],
         turns=item.get("turns") or [],
@@ -1092,13 +1094,15 @@ async def _run(
                     for number, row in enumerate(frame_items(item_dict), 1):
                         row.pop("_answer_image", None)
                         row.pop("_profile_images", None)
+                        row.pop("_profile_documents", None)
+                        row.pop("_profile_files", None)
                         if row.get("prepare_error"):
                             continue
                         prefix = f"第 {number} 组：" if item_dict.get("group_variants") else ""
                         try:
                             inputs = personal_inputs(row)
-                            if inputs.get("user_profile_snapshot_picture"):
-                                notices = await asyncio.to_thread(prepare_profile_images, row, inputs, runs_dir=RUNS_DIR)
+                            if inputs.get("user_profile_snapshot_attachments"):
+                                notices = await asyncio.to_thread(prepare_profile_attachments, row, inputs, runs_dir=RUNS_DIR)
                                 image_warnings.extend(prefix + notice for notice in notices)
                         except ValueError as exc:
                             if item_dict.get("group_variants"):
@@ -1107,7 +1111,9 @@ async def _run(
                             last_error = exc
                             preparation_failure_stage = "input_validation"
                             break
-                        personalized = has_user_profile(inputs.get("user_profile_snapshot"), row.get("_profile_images"))
+                        personalized = has_user_profile(
+                            inputs.get("user_profile_snapshot"), row.get("_profile_images"), row.get("_profile_documents"),
+                        )
                         if not answer_images_enabled(personalized=personalized) or not answer_image_fields(row):
                             continue
                         policy = (snapshot or {}).get("operation_skill", {}).get("operation_policy") or {}

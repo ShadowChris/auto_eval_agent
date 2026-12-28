@@ -22,6 +22,7 @@ def query_detail(snapshot: dict, index: int) -> dict:
         for n, path in enumerate(archive.get("tiles") or []):
             answers[str(path)] = f"{base}/export?format=answer_tile&image_index={n}{suffix}"
         resources.append({
+            **({"profile_files": source["_profile_files"]} if source.get("_profile_files") else {}),
             **({"answer_source": archive["source"]} if archive.get("source") else {}),
             "name": variant.get("group_name") or variant.get("group_id") or f"组 {group+1}",
             "index": group if item.get("group_variants") else None,

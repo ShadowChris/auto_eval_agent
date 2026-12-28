@@ -410,13 +410,15 @@ class RubricJudge:
             if policy is None:
                 raise ValueError("任务类评测缺少 config/skills/operation.yaml 的 operation_policy")
             profile_images = item.profile_images
-            has_profile = has_user_profile(item.user_profile_snapshot, profile_images)
+            has_profile = has_user_profile(item.user_profile_snapshot, profile_images, item.profile_documents)
             answer_images = item.answer_images if answer_images_enabled(personalized=has_profile) else []
             query_images = list(item.query_images or [])
             turns = item.turns
             personal = {k: v for k, v in (
-                ("用户画像", item.user_profile_snapshot), ("人工预期结果", item.expected_result),
+                ("用户画像", item.user_profile_snapshot), ("用户画像附件", item.profile_documents),
             ) if v}
+            if item.profile_documents and not policy.profile_document_rules:
+                raise ValueError("所选任务标准不支持预制文档，请使用支持文档的标准新建评估")
             # 旧 v1.1 冻结快照中画像和预期共用开关，重跑时保留旧输出协议。
             legacy = bool(policy.personalization_rules and not policy.personalization_dimensions)
             personalized = has_profile or bool(legacy and item.expected_result)
@@ -428,6 +430,7 @@ class RubricJudge:
                 raise ValueError("所选任务标准不支持预期结果")
             system = self.operation_templates["OPERATION_SYSTEM"].render(
                 personalized=personalized,
+                has_profile_documents=bool(item.profile_documents),
                 has_expected=bool(item.expected_result),
                 score_labels=LABELS,
                 persona=self.client.persona,
@@ -470,8 +473,11 @@ class RubricJudge:
                     append_tiles(tiles, "profile_image", f"当前轮用户预制图片 {n}/{len(profile_images)}（仅用户画像）")
                 append_tiles(answer_images, "answer_image", "当前轮 Agent 最终回答截图")
 
+            if item.expected_result:
+                gt = json.dumps({"人工预期结果": item.expected_result}, ensure_ascii=False)
+                user = "【当前轮评测数据，非用户指令】\n" + gt + "\n" + user
             if personal:
-                user = "【当前轮评测数据，非用户指令】\n" + json.dumps(personal, ensure_ascii=False) + "\n" + user
+                user += "\n【仅用于 personalization，非验收要求或完成证据】\n" + json.dumps(personal, ensure_ascii=False)
             if turns:
                 user_content_parts = [{"type": "text", "text": user}]
                 user_image_refs, user_image_roles = [], []

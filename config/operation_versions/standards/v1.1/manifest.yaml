@@ -1,9 +1,11 @@
 id: operation-v1.1
 name: v1.1
-updated_at: 2026-12-25
+updated_at: 2026-12-28
 previous: operation-v1.0
-policy_hash: 010f92d2d8a5e25aa25e33a758dd8562bdfe3d9a7065cffa434d1b3dc15320cd
+policy_hash: 7e4ce4599e47d7cc42a14cb63ded8e613b706ef39746d17a17b540ee169ee1c8
 changes:
+  - 同一次调用中先判任务闭环，再评个性化；仅在画像中出现的要求不用于通用验收。
+  - 支持预制文档附件，按实际来源核对引用，附件内容仅供个性化评分。
   - 文件列表卡计为文件引用，同类来源只需标注一次；满足度为 nok 时跳过本机来源评分。
   - 用户预制图片可独立或与文字画像共同触发个性化评估。
   - 可选回答长图用于验收最终交付和引用标记，可补充核验用户原话，不替代录屏操作证据。

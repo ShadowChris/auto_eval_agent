@@ -64,7 +64,7 @@ def test_round_isolation():
     items, errors = parse_jsonl("\n".join(map(json.dumps, rows)), "operation")
     assert not errors
     assert items[0]["expected_result"] == "选素餐"
-    assert items[0]["user_profile_snapshot_picture"] == "https://test/a"
+    assert items[0]["user_profile_snapshot_attachments"] == "https://test/a"
     assert not personal_inputs(items[1])
 
 
@@ -111,6 +111,7 @@ async def test_personalized_verdict_and_ordinary_prompt():
     legacy = {"operation_skill": {"operation_policy": {"personalization_rules": ["旧版共用规则"]}}}
     validate_conversation_snapshot([{"GT": "选素餐"}], {"evaluation_snapshot": legacy})
     profile = await run("operation-v1.1", user_profile_snapshot="偏好清淡")
+    assert len(prompts) == 4
     assert profile.personalization == ratings()
     assert "【预期结果验收】" not in prompts[-1][0]
     for label in ("1 分（nok）", "3 分（pok）", "5 分（ok）"):
@@ -123,6 +124,8 @@ async def test_personalized_verdict_and_ordinary_prompt():
     assert "遮挡、截断或模糊导致无法定档才返回 null" in prompts[-1][0]
     assert "被遮挡的类型不算未标注" in prompts[-1][0]
     score = await run("operation-v1.1", user_profile_snapshot={"口味": "清淡"}, expected_result="选素餐")
+    assert len(prompts) == 5
+    assert prompts[-1][1].index("选素餐") < prompts[-1][1].index("仅用于 personalization") < prompts[-1][1].index("清淡")
     assert "【预期结果验收】" in prompts[-1][0]
     assert "个性化满足度" in prompts[-1][0]
     assert "清淡" in prompts[-1][1] and "选素餐" in prompts[-1][1]
@@ -152,7 +155,9 @@ async def test_personalized_verdict_and_ordinary_prompt():
     assert evaluation["privacy_protection"] == "ok"
     row["personalization"] = ratings(None)
     assert jsonl_export_rows(snapshot)[0]["evaluation"]["personalization_satisfaction"] is None
+    count = len(prompts)
     gated = await run("operation-v1.1", user_profile_snapshot="素食", expected_result="门禁用例")
+    assert len(prompts) == count + 1
     assert all(entry["score"] is None for entry in gated.personalization.values())
 
 
@@ -173,7 +178,7 @@ def test_personal_inputs_in_history_and_comparison_without_scores():
         item = snapshot_payload(snapshot, compact=compact)["items"][1]
         assert item["expected_result"] == "豆浆"
         assert item["user_profile_snapshot"] == profile
-        assert item["user_profile_snapshot_picture"] == "https://test/a;https://test/b"
+        assert item["user_profile_snapshot_attachments"] == "https://test/a;https://test/b"
     assert jsonl_export_rows(snapshot)[1]["expected_result"] == "豆浆"
     book = load_workbook(BytesIO(build_xlsx(snapshot)))
     for name in ("逐题结果", "评估结果"):
@@ -194,11 +199,30 @@ def test_personal_inputs_in_history_and_comparison_without_scores():
     assert [json.loads(sheet.cell(4, c.column).value) for c in sheet[2]
             if c.value == "user_profile_snapshot"] == [profile, profile]
     assert [sheet.cell(4, c.column).value for c in sheet[2]
-            if c.value == "user_profile_snapshot_picture"] == ["https://test/a;https://test/b"] * 2
+            if c.value == "user_profile_snapshot_attachments"] == ["https://test/a;https://test/b"] * 2
+
+
+def test_profile_attachment_priority_and_legacy_fallback():
+    field = "user_profile_snapshot_attachments"
+    legacy = "user_profile_snapshot_picture"
+    assert not personal_inputs({"metadata": {"user_profile_picture": "https://test/unused"}})
+    assert not personal_inputs({"metadata": {"user_profile_attachments": "https://test/unused"}})
+    old, new = "https://test/old", "https://test/new"
+    row = {"id": "a", "query": "点餐", "video_path": "a.mp4", legacy: old,
+           "metadata": {field: new}}
+    assert personal_inputs(row) == {field: new}
+    assert personal_inputs({**row, field: "https://test/top"}) == {field: "https://test/top"}
+    assert personal_inputs({**row, field: " ; "}) == {field: new}
+    row["metadata"][field] = "； "
+    items, errors = parse_jsonl(json.dumps(row), "operation")
+    assert not errors and items[0][field] == old
+    assert EvalItem(id="a", question="点餐", **{legacy: old}).user_profile_snapshot_attachments == old
+    exported = jsonl_export_rows({"mode": "operation", "items": items, "results": []})[0]
+    assert exported[field] == exported[legacy] == old
 
 
 def test_profile_picture_import_and_validation(tmp_path):
-    field = "user_profile_snapshot_picture"
+    field = "user_profile_snapshot_attachments"
     urls = "https://test/a; https://test/b；https://test/a;"
     assert profile_picture_urls(urls) == ["https://test/a", "https://test/b"]
     assert not personal_inputs({field: " ; ； "})
@@ -219,22 +243,21 @@ def test_profile_picture_import_and_validation(tmp_path):
 @pytest.mark.asyncio
 async def test_profile_images_only_and_mixed_inputs(tmp_path, monkeypatch):
     from PIL import Image
-    from auto_eval.web import answer_images
+    from auto_eval.web import profile_attachments
     from auto_eval.web.runner import _to_evalitem
 
-    def resolve(url, **kwargs):
+    def resolve(url, path):
         if "bad" in url:
             raise ValueError(url)
-        path = tmp_path / "temp.png"
-        Image.new("RGB", (100, 100), "red" if url.endswith("a") else "blue").save(path)
-        return path
+        Image.new("RGB", (100, 100), "red" if url.endswith("a") else "blue").save(path, "PNG")
+        return "temp.png", "image/png"
 
-    monkeypatch.setattr(answer_images, "resolve_operation_query_image_path", resolve)
-    field = "user_profile_snapshot_picture"
+    monkeypatch.setattr(profile_attachments, "_download", resolve)
+    field = "user_profile_snapshot_attachments"
     row = {"id": "p", "category": "operation", "query": "点餐", "metadata": {
         field: "https://test/a;https://test/bad;https://test/b"}}
-    notices = answer_images.prepare_profile_images(row, personal_inputs(row), runs_dir=tmp_path)
-    assert len(notices) == 1 and "第 2 张" in notices[0] and "https" not in notices[0]
+    notices = profile_attachments.prepare_profile_attachments(row, personal_inputs(row), runs_dir=tmp_path)
+    assert len(notices) == 1 and "第 2 个" in notices[0] and "https" not in notices[0]
     first, second = row["_profile_images"]
     assert first != second
     row.update(query_images=first, _answer_image={"tiles": second}, frames=first)
@@ -263,7 +286,7 @@ async def test_profile_images_only_and_mixed_inputs(tmp_path, monkeypatch):
         score = await judge.score(_to_evalitem(row, 0, operation=True), "agent", "完成", eval_mode="operation")
         assert score.personalization
     with pytest.raises(ValueError, match="全部读取失败"):
-        answer_images.prepare_profile_images(row, {field: "https://test/bad"}, runs_dir=tmp_path)
+        profile_attachments.prepare_profile_attachments(row, {field: "https://test/bad"}, runs_dir=tmp_path)
     assert "_profile_images" not in row
 
 
